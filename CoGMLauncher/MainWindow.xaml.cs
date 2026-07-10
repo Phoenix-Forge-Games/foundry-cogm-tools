@@ -64,12 +64,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         r.Folder = Config.WorkingDir(app);
         r.LogDir = Config.LogsDir;
         r.Output += LogTo(console);
-        r.StatusChanged += s => Dispatcher.Invoke(() =>
-        {
-            RefreshCards();
-            // Clean up the live console once a session closes (output is preserved in the log file).
-            if (s == ToolStatus.Stopped) console.Clear();
-        });
+        r.StatusChanged += _ => Dispatcher.Invoke(RefreshCards);
     }
 
     // ---------- Control tab: app cards ----------
@@ -246,6 +241,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     // ---------- Start ----------
     private void StartApp(AppDef app)
     {
+        ConsoleFor(app).Clear(); // fresh console per session; the previous run stays visible until now
         WriteEnvFile(app);
         var r = Runner(app);
         r.NodePath = Config.NodePath;
