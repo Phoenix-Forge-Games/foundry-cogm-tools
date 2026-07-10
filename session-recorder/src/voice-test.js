@@ -1,8 +1,7 @@
-// Minimal @discordjs/voice STABILITY probe. No recording, no transcription —
-// join voice, reach Ready, then HOLD for 90s and report whether the connection
-// stays up. This distinguishes a transport-level instability (drops regardless
-// of our code) from a recorder-code problem (bare connection stays rock solid).
-// Run:  node src/voice-test.js   then in Discord: join a voice channel, /voicetest
+// Probe v3: the proven-stable 90s connection + THE RECORDING LAYER bolted on,
+// and nothing else. If this holds Ready while you talk, recording is innocent.
+// If it drops when audio flows, the receiver/Ogg capture is the culprit.
+// Run:  node src/voice-test.js   then: join a voice channel, /voicetest, and TALK.
 import {
   Client,
   GatewayIntentBits,
@@ -13,9 +12,13 @@ import {
 import {
   joinVoiceChannel,
   entersState,
+  EndBehaviorType,
   VoiceConnectionStatus,
   generateDependencyReport,
 } from "@discordjs/voice";
+import prism from "prism-media";
+import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream";
 import "dotenv/config";
 
 const token = process.env.DISCORD_BOT_TOKEN;
@@ -30,18 +33,18 @@ const client = new Client({
 
 client.once("clientReady", async () => {
   console.log(`Logged in as ${client.user.tag}`);
-  const cmd = new SlashCommandBuilder().setName("voicetest").setDescription("Voice stability probe (90s hold)").toJSON();
+  const cmd = new SlashCommandBuilder().setName("voicetest").setDescription("Voice + recording probe (90s hold)").toJSON();
   const rest = new REST({ version: "10" }).setToken(token);
   for (const [, g] of client.guilds.cache)
     await rest.put(Routes.applicationGuildCommands(client.user.id, g.id), { body: [cmd] });
-  console.log("Ready. Join a voice channel, then run /voicetest.");
+  console.log("Ready. Join a voice channel, run /voicetest, and TALK during the hold.");
 });
 
 client.on("interactionCreate", async (i) => {
   if (!i.isChatInputCommand() || i.commandName !== "voicetest") return;
   const ch = i.member?.voice?.channel;
   if (!ch) { i.reply({ content: "Join a voice channel first.", flags: 1 << 6 }).catch(() => {}); return; }
-  i.reply({ content: `Holding voice in **${ch.name}** for 90s — watch the console.`, flags: 1 << 6 }).catch(() => {});
+  i.reply({ content: `Recording+holding **${ch.name}** for 90s — TALK, and watch the console.`, flags: 1 << 6 }).catch(() => {});
 
   const conn = joinVoiceChannel({
     channelId: ch.id,
@@ -60,25 +63,41 @@ client.on("interactionCreate", async (i) => {
 
   try {
     await entersState(conn, VoiceConnectionStatus.Ready, 30_000);
-    console.log("\n✅ Reached Ready — now HOLDING for 90s to test stability...\n");
+    console.log("\n✅ Ready — HOLDING 90s AND recording. Talk now.\n");
   } catch (e) {
     console.error(`\n❌ Never reached Ready: ${e.message} (last state: ${conn.state.status})\n`);
     setTimeout(() => { try { conn.destroy(); } catch {} process.exit(0); }, 1000);
     return;
   }
 
+  // --- THE RECORDING LAYER (same as recorder.js): raw Opus -> Ogg per utterance ---
+  const capturing = new Set();
+  conn.receiver.speaking.on("start", (userId) => {
+    if (capturing.has(userId)) return;
+    capturing.add(userId);
+    console.log(`[rec] ${userId} started speaking — capturing`);
+    const opusStream = conn.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: 800 } });
+    const ogg = new prism.opus.OggLogicalBitstream({
+      opusHead: new prism.opus.OpusHead({ channelCount: 2, sampleRate: 48000 }),
+      pageSizeControl: { maxPackets: 10 },
+    });
+    const out = createWriteStream(`./voicetest-${userId}-${Date.now()}.ogg`);
+    pipeline(opusStream, ogg, out, (err) => {
+      capturing.delete(userId);
+      console.log(err ? `[rec] utterance error: ${err.message}` : `[rec] utterance written`);
+    });
+  });
+
   const started = Date.now();
   const iv = setInterval(() => {
-    console.log(`[hold] ${Math.round((Date.now() - started) / 1000)}s — current state: ${conn.state.status}`);
+    console.log(`[hold] ${Math.round((Date.now() - started) / 1000)}s — state: ${conn.state.status}`);
   }, 5000);
 
   setTimeout(() => {
     clearInterval(iv);
-    if (droppedFromReady) {
-      console.log("\n❌❌❌ Connection DROPPED from Ready during the 90s hold. The instability is at the TRANSPORT level (NAT/keepalive/NIC), NOT the recorder code. ❌❌❌\n");
-    } else {
-      console.log("\n✅✅✅ Held Ready for a full 90s with no drops — the bare connection is STABLE. The problem is in the recorder's post-Ready code. ✅✅✅\n");
-    }
+    console.log(droppedFromReady
+      ? "\n❌❌❌ DROPPED from Ready while recording — the RECEIVER/recording layer is the culprit. ❌❌❌\n"
+      : "\n✅✅✅ Held Ready 90s WHILE recording — recording is innocent; the problem is elsewhere in the recorder. ✅✅✅\n");
     try { conn.destroy(); } catch {}
     process.exit(0);
   }, 90_000);
