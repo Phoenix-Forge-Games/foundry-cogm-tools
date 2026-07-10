@@ -99,47 +99,44 @@ client.on("interactionCreate", async (interaction) => {
   const sub = interaction.options.getSubcommand();
   const guild = interaction.guild;
 
+  // Mirror the working probe's interaction pattern EXACTLY: touch the interaction
+  // at most once (a fire-and-forget ack), then send all further updates as plain
+  // channel messages. No deferReply, no editReply after the voice connection is
+  // live — nothing that re-hits the interaction while recording.
+  const ack = (msg) => interaction.reply({ content: msg, flags: 1 << 6 }).catch(() => {});
+  const say = (msg) => interaction.channel?.send(msg).catch((e) => console.error("[say]", e?.message));
+
   if (sub === "status") {
     const rec = recorders.get(guild.id);
-    return respond(interaction, rec?.active
-      ? `🔴 Recording in **${rec.channel.name}** — ${rec.tracks.size} track(s) so far.`
+    ack(rec?.active
+      ? `🔴 Recording in **${rec.channel.name}** — ${rec.utterances.length} utterance(s) so far.`
       : "⚪ Not recording.");
+    return;
   }
 
   if (sub === "start") {
-    // Ack immediately — voice setup can take seconds; never miss the 3s window.
-    // Fire-and-forget (not awaited) so a slow ack round-trip doesn't hold up the
-    // work; respond() falls back to a channel message if the token is dead.
-    safe(interaction.deferReply());
-    if (recorders.get(guild.id)?.active) {
-      return respond(interaction, "Already recording. Use `/session stop` first.");
-    }
+    if (recorders.get(guild.id)?.active) { ack("Already recording. Use `/session stop` first."); return; }
     const voiceChannel =
       interaction.options.getChannel("channel") || interaction.member?.voice?.channel;
-    if (!voiceChannel) {
-      return respond(interaction, "Pick a `channel`, or join a voice channel first, then run `/session start`.");
-    }
+    if (!voiceChannel) { ack("Join a voice channel first, then run `/session start`."); return; }
+    ack(`🔴 Connecting to **${voiceChannel.name}**…`);
     try {
       const rec = new SessionRecorder(guild, voiceChannel);
       const dir = await rec.start();
       recorders.set(guild.id, rec);
       console.log("Recording to", dir);
-      await respond(interaction,
-        `🔴 **Recording started** in **${voiceChannel.name}**.\nEveryone here is being recorded to separate tracks. Use \`/session stop\` when done.`
-      );
+      say("🔴 **Recording started.** Use `/session stop` when done.");
     } catch (err) {
       console.error(err);
-      await respond(interaction, `Failed to start: ${err.message}`);
+      say(`⚠️ Failed to start: ${err.message}`);
     }
     return;
   }
 
   if (sub === "stop") {
-    safe(interaction.deferReply());
     const rec = recorders.get(guild.id);
-    if (!rec?.active) {
-      return respond(interaction, "Not currently recording.");
-    }
+    if (!rec?.active) { ack("Not currently recording."); return; }
+    ack("⏹️ Stopping…");
     try {
       const { dir, manifest } = await rec.stop();
       recorders.delete(guild.id);
@@ -149,29 +146,21 @@ client.on("interactionCreate", async (interaction) => {
         .join("\n") || "• (no speech captured)";
       console.log("Saved session to", dir);
       if (config.autoTranscribe && config.deepgramKey) {
-        await respond(interaction,
-          `⏹️ **Recording stopped** (~${mins}m).\nTracks:\n${lines}\n\n⏳ Transcribing…`
-        );
+        say(`⏹️ **Recording stopped** (~${mins}m).\n${lines}\n\n⏳ Transcribing…`);
         try {
           const r = await transcribeSession(dir);
-          await respond(interaction,
-            `⏹️ **Recording stopped** (~${mins}m) and **transcribed** — ${r.lineCount} lines.\nTracks:\n${lines}\n\n📝 Transcript saved${config.keepAudio ? "" : " (audio deleted)"}.`
-          );
+          say(`📝 **Transcribed** — ${r.lineCount} lines${config.keepAudio ? "" : " (audio deleted)"}.`);
           console.log("Transcribed:", r.transcriptPath);
         } catch (e) {
           console.error("auto-transcribe failed:", e.message);
-          await respond(interaction,
-            `⏹️ **Recording stopped** (~${mins}m).\nTracks:\n${lines}\n\n⚠️ Auto-transcription failed: ${e.message}\nRun \`npm run transcribe\` manually.`
-          );
+          say(`⚠️ Auto-transcription failed: ${e.message}. Run \`npm run transcribe\` manually.`);
         }
       } else {
-        await respond(interaction,
-          `⏹️ **Recording stopped** (~${mins}m).\nTracks:\n${lines}\n\nSaved. Run \`npm run transcribe\`.`
-        );
+        say(`⏹️ **Recording stopped** (~${mins}m).\n${lines}\nSaved. Run \`npm run transcribe\`.`);
       }
     } catch (err) {
       console.error(err);
-      await respond(interaction, `Failed to stop cleanly: ${err.message}`);
+      say(`⚠️ Failed to stop cleanly: ${err.message}`);
     }
     return;
   }
