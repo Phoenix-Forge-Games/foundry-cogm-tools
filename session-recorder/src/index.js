@@ -119,18 +119,18 @@ client.on("interactionCreate", async (interaction) => {
   }
 
   if (sub === "start") {
+    // Ack immediately — voice setup can take seconds; never miss the 3s window.
+    await safe(interaction.deferReply());
     if (recorders.get(guild.id)?.active) {
-      return interaction.reply({ content: "Already recording. Use `/session stop` first.", ephemeral: true });
+      return safe(interaction.editReply("Already recording. Use `/session stop` first."));
     }
     const voiceChannel =
       interaction.options.getChannel("channel") || interaction.member?.voice?.channel;
     if (!voiceChannel) {
-      return interaction.reply({
-        content: "Pick a `channel`, or join a voice channel first, then run `/session start`.",
-        ephemeral: true,
-      });
+      return safe(interaction.editReply(
+        "Pick a `channel`, or join a voice channel first, then run `/session start`."
+      ));
     }
-    await safe(interaction.deferReply());
     try {
       const rec = new SessionRecorder(guild, voiceChannel);
       const dir = await rec.start();
@@ -147,11 +147,11 @@ client.on("interactionCreate", async (interaction) => {
   }
 
   if (sub === "stop") {
+    await safe(interaction.deferReply());
     const rec = recorders.get(guild.id);
     if (!rec?.active) {
-      return interaction.reply({ content: "Not currently recording.", ephemeral: true });
+      return safe(interaction.editReply("Not currently recording."));
     }
-    await safe(interaction.deferReply());
     try {
       const { dir, manifest } = await rec.stop();
       recorders.delete(guild.id);

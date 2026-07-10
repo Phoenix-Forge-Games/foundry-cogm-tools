@@ -4,6 +4,7 @@ import {
   EndBehaviorType,
   entersState,
   VoiceConnectionStatus,
+  VoiceConnectionDisconnectReason,
 } from "@discordjs/voice";
 import prism from "prism-media";
 import { createWriteStream, openSync, closeSync } from "node:fs";
@@ -42,17 +43,39 @@ export class SessionRecorder {
       channelId: this.channel.id,
       guildId: this.guild.id,
       adapterCreator: this.guild.voiceAdapterCreator,
-      selfDeaf: false,
+      selfDeaf: false, // must NOT be deafened to receive audio
       selfMute: true,
     });
+
+    // --- Diagnostics: surface exactly which handshake stage fails. ---
+    // Signalling -> Connecting -> Ready. Stuck at Connecting == UDP/IP-discovery
+    // (firewall / NAT / stale VPN adapter). A WebSocket close code (4017 DAVE,
+    // 4006 session invalid, etc.) means it died at the gateway stage.
+    this.connection.on("stateChange", (o, n) => {
+      console.log(`[voice] state: ${o.status} -> ${n.status}`);
+    });
     this.connection.on("error", (err) => console.error("[voice connection error]", err.message));
-    this.connection.on(VoiceConnectionStatus.Disconnected, () => console.warn("[voice] disconnected"));
+    this.connection.on(VoiceConnectionStatus.Disconnected, (_o, n) => {
+      if (n.reason === VoiceConnectionDisconnectReason.WebSocketClose) {
+        console.warn(`[voice] websocket closed — code ${n.closeCode}`);
+      } else {
+        console.warn(`[voice] disconnected — reason ${n.reason}`);
+      }
+    });
 
     try {
       await entersState(this.connection, VoiceConnectionStatus.Ready, 30_000);
     } catch (err) {
+      const lastState = this.connection?.state?.status ?? "unknown";
       try { this.connection.destroy(); } catch {}
-      throw new Error(`Voice connection never became Ready (${err.message}).`);
+      throw new Error(
+        `Voice connection never became Ready (stuck at "${lastState}"; ${err.message}). ` +
+        (lastState === VoiceConnectionStatus.Connecting
+          ? "Reached Connecting but not Ready => UDP/IP-discovery blocked (host firewall or stale VPN adapter)."
+          : lastState === VoiceConnectionStatus.Signalling
+          ? "Stuck at Signalling => voice WebSocket/gateway never answered (check the [voice] websocket close code above)."
+          : "See the [voice] state/close logs above.")
+      );
     }
     this.active = true;
     this.connection.receiver.speaking.on("start", (userId) =>
