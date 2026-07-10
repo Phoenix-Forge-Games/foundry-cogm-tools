@@ -63,7 +63,11 @@
                         <ui:PasswordBox x:Name="PatBox" Margin="0,2,0,10"/>
                         <TextBlock Text="Node executable"/>
                         <ui:TextBox x:Name="NodePathBox" Margin="0,2,0,10"/>
-                        <ui:Button Content="Save Settings" Icon="{ui:SymbolIcon Save24}" Click="SaveSettings_Click"/>
+                        <StackPanel Orientation="Horizontal">
+                            <ui:Button x:Name="SaveSettingsBtn" Content="Save Settings" Icon="{ui:SymbolIcon Save24}" Click="SaveSettings_Click"/>
+                            <TextBlock x:Name="UnsavedText" Text="Settings not saved!" Foreground="#F04747" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" Margin="12,0,0,0" Visibility="Collapsed"/>
+                        </StackPanel>
 
                         <Separator Margin="0,18"/>
                         <TextBlock Text="Updates" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
