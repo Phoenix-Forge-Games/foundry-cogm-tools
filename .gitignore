@@ -1,0 +1,31 @@
+# ── Secrets / local config (NEVER commit) ────────────────
+.env
+.env.*
+!.env.example
+.mcp.json
+# Dev/build helper scripts contain hardcoded keys/IP — keep them local until refactored to env vars
+foundry-claude-bridge/src/scripts/
+
+# ── Node ──────────────────────────────────────────────────
+node_modules/
+npm-debug.log*
+package-lock.json
+
+# ── .NET build output ─────────────────────────────────────
+bin/
+obj/
+*.user
+
+# ── Runtime / generated ───────────────────────────────────
+.foundry-profile/
+recordings/
+*.log
+glossary.json
+asset-inventory.json
+
+# ── Deploy artifacts ──────────────────────────────────────
+*-deploy.zip
+
+# ── OS junk ───────────────────────────────────────────────
+Thumbs.db
+.DS_Store

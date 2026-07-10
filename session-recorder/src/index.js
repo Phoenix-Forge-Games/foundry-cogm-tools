@@ -1,0 +1,196 @@
+import {
+  Client,
+  GatewayIntentBits,
+  SlashCommandBuilder,
+  REST,
+  Routes,
+  ChannelType,
+} from "discord.js";
+import { joinVoiceChannel, getVoiceConnection, generateDependencyReport } from "@discordjs/voice";
+import { config } from "./config.js";
+import { SessionRecorder } from "./recorder.js";
+import { transcribeSession } from "./transcribe.js";
+
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMembers,
+  ],
+});
+
+// One active recorder per guild.
+const recorders = new Map();
+
+const sessionCommand = new SlashCommandBuilder()
+  .setName("session")
+  .setDescription("Control the D&D session recorder")
+  .addSubcommand((s) =>
+    s
+      .setName("start")
+      .setDescription("Start recording a voice channel")
+      .addChannelOption((o) =>
+        o
+          .setName("channel")
+          .setDescription("Voice channel to record (defaults to the one you're in)")
+          .addChannelTypes(ChannelType.GuildVoice, ChannelType.GuildStageVoice)
+          .setRequired(false)
+      )
+  )
+  .addSubcommand((s) =>
+    s.setName("stop").setDescription("Stop recording and finalize the tracks")
+  )
+  .addSubcommand((s) =>
+    s.setName("status").setDescription("Show whether a recording is in progress")
+  )
+  .toJSON();
+
+async function registerCommands() {
+  const rest = new REST({ version: "10" }).setToken(config.discordToken);
+  // Register per-guild for instant availability.
+  for (const [, guild] of client.guilds.cache) {
+    await rest.put(Routes.applicationGuildCommands(client.user.id, guild.id), {
+      body: [sessionCommand],
+    });
+    console.log(`Registered /session in guild: ${guild.name}`);
+  }
+}
+
+console.log(generateDependencyReport());
+
+client.once("clientReady", async () => {
+  console.log(`Logged in as ${client.user.tag}`);
+
+  // Clean up any leftover/ghost voice connections from a previous run.
+  for (const [, guild] of client.guilds.cache) {
+    try {
+      const me = guild.members.me;
+      if (me?.voice?.channel) {
+        // Leave via the voice gateway (no Move Members permission required).
+        const existing = getVoiceConnection(guild.id);
+        if (existing) {
+          existing.destroy();
+        } else {
+          const conn = joinVoiceChannel({
+            channelId: me.voice.channel.id,
+            guildId: guild.id,
+            adapterCreator: guild.voiceAdapterCreator,
+          });
+          conn.destroy();
+        }
+        console.log(`Cleaned up leftover voice connection in ${guild.name}`);
+      }
+    } catch (err) {
+      console.warn("Voice cleanup failed:", err.message);
+    }
+  }
+
+  await registerCommands();
+  client.user.setPresence({ activities: [{ name: "for /session start" }], status: "online" });
+  console.log("Recorder ready.");
+});
+
+client.on("error", (err) => console.error("[client error]", err.message));
+
+// Interaction replies can fail if the 3s ack window is missed; never let that crash us.
+async function safe(promise) {
+  try {
+    return await promise;
+  } catch (err) {
+    if (err?.code === 10062) console.warn("[interaction] expired before reply (10062)");
+    else console.error("[interaction reply error]", err.message);
+    return null;
+  }
+}
+
+client.on("interactionCreate", async (interaction) => {
+  if (!interaction.isChatInputCommand() || interaction.commandName !== "session") return;
+  const sub = interaction.options.getSubcommand();
+  const guild = interaction.guild;
+
+  if (sub === "status") {
+    const rec = recorders.get(guild.id);
+    return interaction.reply({
+      content: rec?.active
+        ? `🔴 Recording in **${rec.channel.name}** — ${rec.tracks.size} track(s) so far.`
+        : "⚪ Not recording.",
+      ephemeral: true,
+    });
+  }
+
+  if (sub === "start") {
+    if (recorders.get(guild.id)?.active) {
+      return interaction.reply({ content: "Already recording. Use `/session stop` first.", ephemeral: true });
+    }
+    const voiceChannel =
+      interaction.options.getChannel("channel") || interaction.member?.voice?.channel;
+    if (!voiceChannel) {
+      return interaction.reply({
+        content: "Pick a `channel`, or join a voice channel first, then run `/session start`.",
+        ephemeral: true,
+      });
+    }
+    await safe(interaction.deferReply());
+    try {
+      const rec = new SessionRecorder(guild, voiceChannel);
+      const dir = await rec.start();
+      recorders.set(guild.id, rec);
+      await safe(interaction.editReply(
+        `🔴 **Recording started** in **${voiceChannel.name}**.\nEveryone here is being recorded to separate tracks. Use \`/session stop\` when done.`
+      ));
+      console.log("Recording to", dir);
+    } catch (err) {
+      console.error(err);
+      await safe(interaction.editReply(`Failed to start: ${err.message}`));
+    }
+    return;
+  }
+
+  if (sub === "stop") {
+    const rec = recorders.get(guild.id);
+    if (!rec?.active) {
+      return interaction.reply({ content: "Not currently recording.", ephemeral: true });
+    }
+    await safe(interaction.deferReply());
+    try {
+      const { dir, manifest } = await rec.stop();
+      recorders.delete(guild.id);
+      const mins = Math.round(manifest.durationMs / 60000);
+      const lines = manifest.tracks
+        .map((t) => `• ${t.username}: ${Math.round(t.durationMs / 60000)}m`)
+        .join("\n");
+      console.log("Saved session to", dir);
+      if (config.autoTranscribe && config.deepgramKey) {
+        await safe(interaction.editReply(
+          `⏹️ **Recording stopped** (~${mins}m).\nTracks:\n${lines}\n\n⏳ Transcribing…`
+        ));
+        try {
+          const r = await transcribeSession(dir);
+          await safe(interaction.editReply(
+            `⏹️ **Recording stopped** (~${mins}m) and **transcribed** — ${r.lineCount} lines.\nTracks:\n${lines}\n\n📝 Transcript saved${config.keepAudio ? "" : " (audio deleted)"}.`
+          ));
+          console.log("Transcribed:", r.transcriptPath);
+        } catch (e) {
+          console.error("auto-transcribe failed:", e.message);
+          await safe(interaction.editReply(
+            `⏹️ **Recording stopped** (~${mins}m).\nTracks:\n${lines}\n\n⚠️ Auto-transcription failed: ${e.message}\nRun \`npm run transcribe\` manually.`
+          ));
+        }
+      } else {
+        await safe(interaction.editReply(
+          `⏹️ **Recording stopped** (~${mins}m).\nTracks:\n${lines}\n\nSaved. Run \`npm run transcribe\`.`
+        ));
+      }
+    } catch (err) {
+      console.error(err);
+      await safe(interaction.editReply(`Failed to stop cleanly: ${err.message}`));
+    }
+    return;
+  }
+});
+
+// Safety net: log instead of crashing the whole bot on a stray error.
+process.on("unhandledRejection", (err) => console.error("[unhandledRejection]", err));
+process.on("uncaughtException", (err) => console.error("[uncaughtException]", err));
+
+client.login(config.discordToken);

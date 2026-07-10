@@ -1,0 +1,205 @@
+import { z } from "zod";
+import { foundry } from "../foundry-client.js";
+
+/**
+ * Journal tools. In v13 a JournalEntry contains one or more JournalEntryPages;
+ * text lives at page.text.content as HTML.
+ */
+export const journalTools = [
+  {
+    name: "list_journals",
+    description:
+      "List journal entries (id, name, page count, folder). Optional name substring filter.",
+    schema: {
+      name: z.string().optional().describe("Case-insensitive substring on entry name."),
+      limit: z.number().int().positive().max(300).optional(),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { name, limit = 100 } = args;
+        let entries = game.journal.contents;
+        if (name) {
+          const n = name.toLowerCase();
+          entries = entries.filter(e => e.name.toLowerCase().includes(n));
+        }
+        return entries.slice(0, limit).map(e => ({
+          id: e.id,
+          name: e.name,
+          pages: e.pages.size,
+          folder: e.folder?.name ?? null,
+        }));
+        `,
+        args
+      ),
+  },
+
+  {
+    name: "get_journal",
+    description:
+      "Get a journal entry with the full text of its pages. Provide id or name (substring, first match). HTML is returned as-is unless strip=true.",
+    schema: {
+      id: z.string().optional(),
+      name: z.string().optional(),
+      strip: z.boolean().optional().describe("If true, strip HTML tags to plain text."),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { id, name, strip } = args;
+        let e = id ? game.journal.get(id) : null;
+        if (!e && name) {
+          const n = name.toLowerCase();
+          e = game.journal.find(x => x.name.toLowerCase() === n)
+            || game.journal.find(x => x.name.toLowerCase().includes(n));
+        }
+        if (!e) return { error: "Journal entry not found." };
+        const clean = (html) => {
+          if (!html) return "";
+          if (!strip) return html;
+          const div = document.createElement("div");
+          div.innerHTML = html;
+          return (div.textContent || "").replace(/\\n{3,}/g, "\\n\\n").trim();
+        };
+        return {
+          id: e.id,
+          name: e.name,
+          folder: e.folder?.name ?? null,
+          pages: e.pages.contents.map(p => ({
+            id: p.id,
+            name: p.name,
+            type: p.type,
+            content: p.type === "text" ? clean(p.text?.content) : null,
+          })),
+        };
+        `,
+        args
+      ),
+  },
+
+  {
+    name: "search_journals",
+    description:
+      "Full-text search across all journal page contents. Returns matching entries with a short snippet around each hit. Great for finding lore, NPCs, or past events.",
+    schema: {
+      query: z.string().describe("Text to search for (case-insensitive)."),
+      limit: z.number().int().positive().max(50).optional(),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { query, limit = 20 } = args;
+        const q = query.toLowerCase();
+        const strip = (html) => {
+          const div = document.createElement("div");
+          div.innerHTML = html || "";
+          return (div.textContent || "");
+        };
+        const results = [];
+        for (const e of game.journal.contents) {
+          for (const p of e.pages.contents) {
+            if (p.type !== "text") continue;
+            const text = strip(p.text?.content);
+            const idx = text.toLowerCase().indexOf(q);
+            if (idx !== -1) {
+              const start = Math.max(0, idx - 80);
+              const snippet = text.slice(start, idx + q.length + 120).replace(/\\s+/g, " ").trim();
+              results.push({
+                journalId: e.id,
+                journal: e.name,
+                pageId: p.id,
+                page: p.name,
+                snippet: (start > 0 ? "…" : "") + snippet + "…",
+              });
+              if (results.length >= limit) return results;
+            }
+          }
+        }
+        return results;
+        `,
+        args
+      ),
+  },
+
+  {
+    name: "create_journal",
+    description:
+      "Create a new journal entry with a single text page. Returns the new entry id. Use for session recaps, NPC notes, lore, handouts.",
+    schema: {
+      name: z.string().describe("Title of the journal entry."),
+      content: z.string().describe("Page body. Plain text or HTML; newlines become paragraphs if plain."),
+      pageName: z.string().optional().describe("Name of the page (defaults to the entry name)."),
+      folder: z.string().optional().describe("JournalEntry folder name (created if missing)."),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { name, content, pageName, folder } = args;
+        const looksHtml = /<[a-z][\\s\\S]*>/i.test(content);
+        const html = looksHtml
+          ? content
+          : content.split(/\\n{2,}/).map(p => "<p>" + p.replace(/\\n/g, "<br>") + "</p>").join("");
+        let folderId = null;
+        if (folder) { let f = game.folders.find(x => x.type === "JournalEntry" && x.name === folder); if (!f) f = await Folder.create({ name: folder, type: "JournalEntry" }); folderId = f.id; }
+        const data = { name, pages: [{ name: pageName || name, type: "text", text: { content: html } }] };
+        if (folderId) data.folder = folderId;
+        const entry = await JournalEntry.create(data);
+        return { id: entry.id, name: entry.name, folder: folder || null, pageId: entry.pages.contents[0]?.id };
+        `,
+        args
+      ),
+  },
+
+  {
+    name: "append_journal_page",
+    description:
+      "Add a new text page to an existing journal entry (by id or name). Good for adding a session to a running log.",
+    schema: {
+      id: z.string().optional(),
+      name: z.string().optional().describe("Entry name if id unknown."),
+      pageName: z.string().describe("Title of the new page."),
+      content: z.string().describe("Page body (plain text or HTML)."),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { id, name, pageName, content } = args;
+        let e = id ? game.journal.get(id) : null;
+        if (!e && name) {
+          const n = name.toLowerCase();
+          e = game.journal.find(x => x.name.toLowerCase() === n)
+            || game.journal.find(x => x.name.toLowerCase().includes(n));
+        }
+        if (!e) return { error: "Journal entry not found." };
+        const looksHtml = /<[a-z][\\s\\S]*>/i.test(content);
+        const html = looksHtml
+          ? content
+          : content.split(/\\n{2,}/).map(p => "<p>" + p.replace(/\\n/g, "<br>") + "</p>").join("");
+        const [page] = await e.createEmbeddedDocuments("JournalEntryPage", [
+          { name: pageName, type: "text", text: { content: html } },
+        ]);
+        return { journalId: e.id, pageId: page.id, pageName: page.name };
+        `,
+        args
+      ),
+  },
+
+  {
+    name: "delete_journal",
+    description: "Delete a journal entry by id (preferred) or exact name. DESTRUCTIVE. Refuses ambiguous name matches.",
+    schema: { id: z.string().optional(), name: z.string().optional() },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { id, name } = args;
+        let e = id ? game.journal.get(id) : null;
+        if (!e && name) { const m = game.journal.filter(x => x.name === name); if (m.length > 1) return { error: "Multiple entries named '" + name + "'; use id." }; e = m[0]; }
+        if (!e) return { error: "Journal entry not found." };
+        const info = { id: e.id, name: e.name };
+        await e.delete();
+        return { deleted: info };
+        `,
+        args
+      ),
+  },
+];

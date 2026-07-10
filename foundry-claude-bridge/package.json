@@ -1,0 +1,22 @@
+{
+  "name": "foundry-claude-bridge",
+  "version": "0.1.0",
+  "description": "MCP bridge exposing a headless Foundry VTT v13 client to Claude (read/write). Built for the Iron Gods PF2e campaign.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "login-check": "node src/scripts/login-check.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.4",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "puppeteer": "^23.0.0",
+    "zod": "^3.23.8"
+  }
+}
