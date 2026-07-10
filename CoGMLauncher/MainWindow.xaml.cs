@@ -17,11 +17,47 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private static readonly SolidColorBrush Red = new(Color.FromRgb(0xF0, 0x47, 0x47));
     private static readonly SolidColorBrush Green = new(Color.FromRgb(0x43, 0xB5, 0x81));
+    private static readonly SolidColorBrush Amber = new(Color.FromRgb(0xE0, 0xA0, 0x30));
+
+    // A tool's settings are "valid" when every required key has a real value.
+    // Required = a secret key (KEY/TOKEN/PASSWORD/SECRET) that isn't commented
+    // Optional/Leave-blank; a required key is unset if empty or still a placeholder.
+    private bool SettingsValid(AppDef app)
+    {
+        var fields = EnvFile.ParseExample(Path.Combine(Config.WorkingDir(app), ".env.example"));
+        if (fields.Count == 0) return true; // nothing to validate
+        var saved = Config.Env.TryGetValue(app.Key, out var v) ? v : new();
+        var existing = EnvFile.ReadEnv(Path.Combine(Config.WorkingDir(app), ".env"));
+        foreach (var f in fields)
+        {
+            if (!FieldRequired(f)) continue;
+            var val = saved.TryGetValue(f.Key, out var sv) && !string.IsNullOrEmpty(sv) ? sv
+                    : existing.TryGetValue(f.Key, out var ev) && !string.IsNullOrEmpty(ev) ? ev
+                    : f.Default;
+            if (IsPlaceholder(val)) return false;
+        }
+        return true;
+    }
+
+    private static bool FieldRequired(EnvField f)
+    {
+        if (!EnvFile.IsSecret(f.Key)) return false;
+        var c = f.Comment.ToLowerInvariant();
+        return !(c.Contains("optional") || c.Contains("leave blank") || c.Contains("leave it blank"));
+    }
+
+    private static bool IsPlaceholder(string val)
+    {
+        if (string.IsNullOrWhiteSpace(val)) return true;
+        var v = val.ToLowerInvariant();
+        return v.Contains("changeme") || v.Contains("change-me") || v.StartsWith("your-")
+            || v.StartsWith("your ") || v.Contains("xxxx") || v.Contains("placeholder");
+    }
 
     /// <summary>Per-app Control-tab widgets.</summary>
     private sealed class AppCard
     {
-        public UiButton Install = null!, Start = null!, Stop = null!;
+        public UiButton Install = null!, Settings = null!, Start = null!, Stop = null!;
         public TextBlock Status = null!;
         public Wpf.Ui.Controls.ProgressRing Ring = null!;
         public bool Busy;
@@ -91,11 +127,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         ac.Install = new UiButton { Content = "Install / Update", Margin = new Thickness(0, 0, 8, 0) };
         ac.Install.Click += async (_, _) => await InstallUpdate(app);
+        ac.Settings = new UiButton { Content = "⚙ Settings", Margin = new Thickness(0, 0, 8, 0), Visibility = Visibility.Collapsed };
+        ac.Settings.Click += (_, _) => OpenSettings(app);
         ac.Start = new UiButton { Content = "▶ Start", Appearance = Wpf.Ui.Controls.ControlAppearance.Primary, Margin = new Thickness(0, 0, 8, 0), Visibility = Visibility.Collapsed };
         ac.Start.Click += (_, _) => StartApp(app);
         ac.Stop = new UiButton { Content = "■ Stop", Visibility = Visibility.Collapsed };
         ac.Stop.Click += (_, _) => Runner(app).Stop();
         buttons.Children.Add(ac.Install);
+        buttons.Children.Add(ac.Settings);
         buttons.Children.Add(ac.Start);
         buttons.Children.Add(ac.Stop);
         Grid.SetColumn(buttons, 0);
@@ -127,10 +166,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         var installed = Installed(app);
         ac.Install.Content = installed ? "Update" : "Install / Update";
+        ac.Settings.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
         ac.Start.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
         ac.Stop.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
         var running = Runner(app).Status == ToolStatus.Running;
-        ac.Start.IsEnabled = installed && !running;
+        // Play only when installed, settings valid, and not already running.
+        ac.Start.IsEnabled = installed && !running && SettingsValid(app);
         ac.Stop.IsEnabled = installed && running;
     }
 
@@ -146,7 +187,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             {
                 case ToolStatus.Running: SetStatus(ac, "🟢 Running", Green); break;
                 case ToolStatus.Error: SetStatus(ac, "🔴 Error — see log (Open Log)", Red); break;
-                default: SetStatus(ac, "Installed — stopped", null); break;
+                default:
+                    if (!SettingsValid(app)) SetStatus(ac, "⚠ Settings invalid — please click Settings to validate", Amber);
+                    else SetStatus(ac, "✅ Ready — click Start", null);
+                    break;
             }
         }
     }
@@ -215,6 +259,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private void OpenSettings(AppDef app)
     {
         new AppSettingsWindow(app) { Owner = this }.ShowDialog();
+        RefreshCards(); // re-validate after editing keys
     }
 
     private void OpenLog(AppDef app)
@@ -241,6 +286,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     // ---------- Start ----------
     private void StartApp(AppDef app)
     {
+        if (!SettingsValid(app))
+        {
+            LogTo(ConsoleFor(app))("[launcher] Settings invalid — open Settings and fill the required keys first.");
+            RefreshCards();
+            return;
+        }
         ConsoleFor(app).Clear(); // fresh console per session; the previous run stays visible until now
         WriteEnvFile(app);
         var r = Runner(app);
