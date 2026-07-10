@@ -4,8 +4,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using UiButton = Wpf.Ui.Controls.Button;
-using UiTextBox = Wpf.Ui.Controls.TextBox;
-using UiPasswordBox = Wpf.Ui.Controls.PasswordBox;
 
 namespace CoGMLauncher;
 
@@ -15,8 +13,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private (string tag, string assetUrl)? _pendingUpdate;
     private bool _settingsLoaded;
 
-    private readonly Dictionary<string, FrameworkElement> _bridgeFields = new();
-    private readonly Dictionary<string, FrameworkElement> _recorderFields = new();
     private readonly Dictionary<string, AppCard> _cards = new();
 
     private static readonly SolidColorBrush Red = new(Color.FromRgb(0xF0, 0x47, 0x47));
@@ -51,8 +47,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         WireRunner(AppDef.Recorder, RecorderConsole);
 
         BuildControlCards();
-        BuildEnvForm(AppDef.Bridge, BridgeEnvPanel, _bridgeFields);
-        BuildEnvForm(AppDef.Recorder, RecorderEnvPanel, _recorderFields);
 
         _settingsLoaded = true;
         Closing += (_, _) => { foreach (var r in AppState.Runners.Values) r.Stop(); };
@@ -61,14 +55,21 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private ToolRunner Runner(AppDef a) => AppState.Runners[a.Key];
     private Action<string> LogTo(TextBox box) => line => Dispatcher.Invoke(() => { box.AppendText(line + Environment.NewLine); box.ScrollToEnd(); });
     private bool Installed(AppDef a) => File.Exists(Path.Combine(Config.WorkingDir(a), "package.json"));
+    private TextBox ConsoleFor(AppDef a) => a.Key == AppDef.Bridge.Key ? BridgeConsole : RecorderConsole;
 
     private void WireRunner(AppDef app, TextBox console)
     {
         var r = Runner(app);
         r.NodePath = Config.NodePath;
         r.Folder = Config.WorkingDir(app);
+        r.LogDir = Config.LogsDir;
         r.Output += LogTo(console);
-        r.StatusChanged += _ => Dispatcher.Invoke(RefreshCards);
+        r.StatusChanged += s => Dispatcher.Invoke(() =>
+        {
+            RefreshCards();
+            // Clean up the live console once a session closes (output is preserved in the log file).
+            if (s == ToolStatus.Stopped) console.Clear();
+        });
     }
 
     // ---------- Control tab: app cards ----------
@@ -149,7 +150,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             switch (Runner(app).Status)
             {
                 case ToolStatus.Running: SetStatus(ac, "🟢 Running", Green); break;
-                case ToolStatus.Error: SetStatus(ac, "🔴 Error — see console tab", Red); break;
+                case ToolStatus.Error: SetStatus(ac, "🔴 Error — see log (Open Log)", Red); break;
                 default: SetStatus(ac, "Installed — stopped", null); break;
             }
         }
@@ -160,8 +161,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         var ac = _cards[app.Key];
         if (ac.Busy) return;
-        var console = app.Key == AppDef.Bridge.Key ? BridgeConsole : RecorderConsole;
-        var log = LogTo(console);
+        var log = LogTo(ConsoleFor(app));
 
         ac.Busy = true;
         ac.Install.IsEnabled = false;
@@ -180,10 +180,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (code != 0) { SetStatus(ac, "npm failed — see console tab", Red); log($"[install] npm install exited {code}."); return; }
 
             log("[install] Done.");
-            Dispatcher.Invoke(() => BuildEnvForm(app,
-                app.Key == AppDef.Bridge.Key ? BridgeEnvPanel : RecorderEnvPanel,
-                app.Key == AppDef.Bridge.Key ? _bridgeFields : _recorderFields));
-            SetStatus(ac, "✅ Ready — fill keys, then Start", Green);
+            SetStatus(ac, "✅ Ready — open Settings & Keys, then Start", Green);
         }
         catch (Exception ex) { SetStatus(ac, "Error — see console tab", Red); log("[install] ERROR: " + ex.Message); }
         finally
@@ -214,64 +211,50 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         catch (Exception ex) { log("[cmd] ERROR: " + ex.Message); return -1; }
     }
 
-    // ---------- Env key forms ----------
-    private void BuildEnvForm(AppDef app, StackPanel panel, Dictionary<string, FrameworkElement> store)
+    // ---------- Per-app settings popout + log ----------
+    private void BridgeSettings_Click(object sender, RoutedEventArgs e) => OpenSettings(AppDef.Bridge);
+    private void RecorderSettings_Click(object sender, RoutedEventArgs e) => OpenSettings(AppDef.Recorder);
+    private void BridgeLog_Click(object sender, RoutedEventArgs e) => OpenLog(AppDef.Bridge);
+    private void RecorderLog_Click(object sender, RoutedEventArgs e) => OpenLog(AppDef.Recorder);
+
+    private void OpenSettings(AppDef app)
     {
-        panel.Children.Clear();
-        store.Clear();
-        var fields = EnvFile.ParseExample(Path.Combine(Config.WorkingDir(app), ".env.example"));
-        if (fields.Count == 0)
+        new AppSettingsWindow(app) { Owner = this }.ShowDialog();
+    }
+
+    private void OpenLog(AppDef app)
+    {
+        var path = Runner(app).LatestLogPath();
+        if (path == null || !File.Exists(path))
         {
-            panel.Children.Add(new TextBlock { Text = "Install / Update this app first to load its keys.", Opacity = 0.7, Margin = new Thickness(0, 8, 0, 0) });
+            LogTo(ConsoleFor(app))("[launcher] No log file yet — start the app first.");
             return;
         }
-        var existing = EnvFile.ReadEnv(Path.Combine(Config.WorkingDir(app), ".env"));
-        var saved = Config.Env.TryGetValue(app.Key, out var s) ? s : new();
-        foreach (var f in fields)
-        {
-            panel.Children.Add(new TextBlock
-            {
-                Text = f.Key + (string.IsNullOrEmpty(f.Comment) ? "" : "   —   " + f.Comment),
-                Margin = new Thickness(0, 10, 0, 2), Opacity = 0.85, TextWrapping = TextWrapping.Wrap,
-            });
-            var val = saved.TryGetValue(f.Key, out var sv) && !string.IsNullOrEmpty(sv) ? sv
-                    : existing.TryGetValue(f.Key, out var ev) ? ev : f.Default;
-            if (EnvFile.IsSecret(f.Key)) { var pb = new UiPasswordBox { Password = val }; store[f.Key] = pb; panel.Children.Add(pb); }
-            else { var tb = new UiTextBox { Text = val }; store[f.Key] = tb; panel.Children.Add(tb); }
-        }
+        try { Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true }); }
+        catch (Exception ex) { LogTo(ConsoleFor(app))("[launcher] Couldn't open log: " + ex.Message); }
     }
 
-    private Dictionary<string, string> ReadForm(Dictionary<string, FrameworkElement> store)
+    // Write the saved keys to the tool's .env just before launching.
+    private void WriteEnvFile(AppDef app)
     {
-        var d = new Dictionary<string, string>();
-        foreach (var kv in store)
-            d[kv.Key] = kv.Value switch { UiPasswordBox p => p.Password, UiTextBox t => t.Text, _ => "" };
-        return d;
-    }
-
-    private void SaveApp(AppDef app, Dictionary<string, FrameworkElement> store)
-    {
-        var vals = ReadForm(store);
-        Config.Env[app.Key] = vals;
-        Config.Save();
         var fields = EnvFile.ParseExample(Path.Combine(Config.WorkingDir(app), ".env.example"));
-        if (fields.Count > 0) EnvFile.WriteEnv(Path.Combine(Config.WorkingDir(app), ".env"), fields, vals);
+        if (fields.Count == 0) return;
+        var vals = Config.Env.TryGetValue(app.Key, out var v) ? v : new();
+        EnvFile.WriteEnv(Path.Combine(Config.WorkingDir(app), ".env"), fields, vals);
     }
-
-    private void SaveBridge_Click(object sender, RoutedEventArgs e) => SaveApp(AppDef.Bridge, _bridgeFields);
-    private void SaveRecorder_Click(object sender, RoutedEventArgs e) => SaveApp(AppDef.Recorder, _recorderFields);
 
     // ---------- Start ----------
     private void StartApp(AppDef app)
     {
-        SaveApp(app, app.Key == AppDef.Bridge.Key ? _bridgeFields : _recorderFields); // write latest .env first
+        WriteEnvFile(app);
         var r = Runner(app);
         r.NodePath = Config.NodePath;
         r.Folder = Config.WorkingDir(app);
+        r.LogDir = Config.LogsDir;
         r.Start();
     }
 
-    // ---------- Settings ----------
+    // ---------- Settings tab ----------
     private void MarkSettingsDirty()
     {
         if (!_settingsLoaded) return;
@@ -286,7 +269,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Config.GitHubPat = PatBox.Password;
         Config.NodePath = string.IsNullOrWhiteSpace(NodePathBox.Text) ? "node" : NodePathBox.Text.Trim();
         Config.Save();
-        foreach (var app in AppDef.All) { var r = Runner(app); r.NodePath = Config.NodePath; r.Folder = Config.WorkingDir(app); }
+        foreach (var app in AppDef.All) { var r = Runner(app); r.NodePath = Config.NodePath; r.Folder = Config.WorkingDir(app); r.LogDir = Config.LogsDir; }
         SaveSettingsBtn.Appearance = Wpf.Ui.Controls.ControlAppearance.Secondary;
         UnsavedText.Visibility = Visibility.Collapsed;
         RefreshCards();

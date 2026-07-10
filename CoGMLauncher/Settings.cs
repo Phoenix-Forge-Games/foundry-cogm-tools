@@ -29,6 +29,10 @@ public class LauncherConfig
     public string ReposDir { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FoundryCoGM", "repo");
 
+    /// <summary>Where per-run, timestamped tool logs are written.</summary>
+    public string LogsDir { get; set; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FoundryCoGM", "logs");
+
     /// <summary>Per-app env values: appKey -> (KEY -> value).</summary>
     public Dictionary<string, Dictionary<string, string>> Env { get; set; } = new();
 
