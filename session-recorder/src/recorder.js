@@ -55,11 +55,21 @@ export class SessionRecorder {
       console.log(`[voice] state: ${o.status} -> ${n.status}`);
     });
     this.connection.on("error", (err) => console.error("[voice connection error]", err.message));
-    this.connection.on(VoiceConnectionStatus.Disconnected, (_o, n) => {
-      if (n.reason === VoiceConnectionDisconnectReason.WebSocketClose) {
-        console.warn(`[voice] websocket closed — code ${n.closeCode}`);
-      } else {
-        console.warn(`[voice] disconnected — reason ${n.reason}`);
+    // On a laggy link the connection will drop mid-session. Try to recover
+    // (Discord may hand us a new session) before giving up, so long sessions
+    // self-heal instead of dying on a transient blip.
+    this.connection.on(VoiceConnectionStatus.Disconnected, async (_o, n) => {
+      const code = n.reason === VoiceConnectionDisconnectReason.WebSocketClose ? ` (ws code ${n.closeCode})` : "";
+      console.warn(`[voice] disconnected${code} — attempting recovery…`);
+      try {
+        await Promise.race([
+          entersState(this.connection, VoiceConnectionStatus.Signalling, 5_000),
+          entersState(this.connection, VoiceConnectionStatus.Connecting, 5_000),
+        ]);
+        // Reconnecting — let @discordjs/voice re-establish the session.
+      } catch {
+        if (this.active) console.warn("[voice] could not recover — destroying connection.");
+        try { this.connection.destroy(); } catch {}
       }
     });
 
