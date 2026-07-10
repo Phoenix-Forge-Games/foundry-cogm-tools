@@ -1,134 +1,82 @@
-<Window x:Class="CoGMLauncher.MainWindow"
+<ui:FluentWindow x:Class="CoGMLauncher.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Iron Gods Co-GM Control" Height="600" Width="820"
-        Background="{StaticResource Bg}" Foreground="{StaticResource Fg}"
-        FontFamily="Segoe UI" FontSize="13">
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="Iron Gods — Co-GM Control" Width="940" Height="720"
+        ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica" WindowCornerPreference="Round">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
 
-    <Window.Resources>
-        <Style TargetType="TabItem">
-            <Setter Property="Foreground" Value="{StaticResource FgMuted}"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TabItem">
-                        <Border x:Name="B" Background="Transparent" Padding="16,9" Margin="0,0,4,0"
-                                BorderBrush="Transparent" BorderThickness="0,0,0,2" CornerRadius="4,4,0,0">
-                            <ContentPresenter ContentSource="Header"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="B" Property="BorderBrush" Value="{StaticResource Accent}"/>
-                                <Setter Property="Foreground" Value="{StaticResource Fg}"/>
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="B" Property="Background" Value="{StaticResource BgPanel}"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource BgPanel}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Border}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="16"/>
-            <Setter Property="Margin" Value="0,0,0,14"/>
-        </Style>
-        <Style x:Key="Console" TargetType="TextBox">
-            <Setter Property="Background" Value="{StaticResource BgConsole}"/>
-            <Setter Property="Foreground" Value="#CFD3D8"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Border}"/>
-            <Setter Property="FontFamily" Value="Consolas"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="IsReadOnly" Value="True"/>
-            <Setter Property="TextWrapping" Value="NoWrap"/>
-            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
-            <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
-        </Style>
-    </Window.Resources>
+        <ui:TitleBar Grid.Row="0" Title="Iron Gods — Co-GM Control"/>
 
-    <TabControl Background="{StaticResource Bg}" BorderThickness="0" Margin="10">
-        <!-- ===== Control tab ===== -->
-        <TabItem Header="Control">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="6,14,6,6">
-                <StackPanel>
-                    <TextBlock Text="Iron Gods — Co-GM Control" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                    <TextBlock Text="Start / stop the Foundry bridge and the session recorder." Foreground="{StaticResource FgMuted}" Margin="0,0,0,16"/>
+        <TabControl Grid.Row="1" x:Name="Tabs" Margin="12,4,12,12">
+            <TabItem Header="Control">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="ControlPanel" Margin="6,12,6,6"/>
+                </ScrollViewer>
+            </TabItem>
 
-                    <!-- Bridge card -->
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <Ellipse x:Name="BridgeDot" Width="12" Height="12" Fill="{StaticResource Idle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <TextBlock Text="Foundry Bridge" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="BridgeStatus" Text="Stopped" Foreground="{StaticResource FgMuted}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                            </StackPanel>
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Background="{StaticResource BgConsole}" BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,8,0">
-                                    <TextBlock x:Name="BridgePath" Text="(folder not set)" Foreground="{StaticResource FgMuted}" TextTrimming="CharacterEllipsis"/>
-                                </Border>
-                                <Button Grid.Column="1" x:Name="BridgeSelect" Content="Select Folder…" Click="BridgeSelect_Click"/>
-                            </Grid>
-                            <StackPanel Orientation="Horizontal">
-                                <Button x:Name="BridgeStart" Content="▶ Start" Style="{StaticResource AccentButton}" Click="BridgeStart_Click"/>
-                                <Button x:Name="BridgeStop" Content="■ Stop" Click="BridgeStop_Click"/>
-                            </StackPanel>
+            <TabItem Header="Bridge">
+                <Grid Margin="6,12,6,6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <ScrollViewer Grid.Row="0" MaxHeight="280" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="BridgeEnvPanel"/>
+                    </ScrollViewer>
+                    <ui:Button Grid.Row="1" x:Name="BridgeSaveBtn" Content="Save Keys" Icon="{ui:SymbolIcon Save24}" Margin="0,10" Click="SaveBridge_Click"/>
+                    <ui:TextBox Grid.Row="2" x:Name="BridgeConsole" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                                VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12"/>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Recorder">
+                <Grid Margin="6,12,6,6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <ScrollViewer Grid.Row="0" MaxHeight="280" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="RecorderEnvPanel"/>
+                    </ScrollViewer>
+                    <ui:Button Grid.Row="1" x:Name="RecorderSaveBtn" Content="Save Keys" Icon="{ui:SymbolIcon Save24}" Margin="0,10" Click="SaveRecorder_Click"/>
+                    <ui:TextBox Grid.Row="2" x:Name="RecorderConsole" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                                VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12"/>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Settings">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="6,12,6,6">
+                        <TextBlock Text="Repository &amp; Install" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <TextBlock Text="Git repository URL"/>
+                        <ui:TextBox x:Name="RepoUrlBox" Margin="0,2,0,10"/>
+                        <TextBlock Text="Install location (repo is cloned here)"/>
+                        <ui:TextBox x:Name="ReposDirBox" Margin="0,2,0,10"/>
+                        <TextBlock Text="GitHub token (fine-grained PAT, read access — for the private repo &amp; updates)"/>
+                        <ui:PasswordBox x:Name="PatBox" Margin="0,2,0,10"/>
+                        <TextBlock Text="Node executable"/>
+                        <ui:TextBox x:Name="NodePathBox" Margin="0,2,0,10"/>
+                        <ui:Button Content="Save Settings" Icon="{ui:SymbolIcon Save24}" Click="SaveSettings_Click"/>
+
+                        <Separator Margin="0,18"/>
+                        <TextBlock Text="Updates" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="VersionText" Margin="0,0,0,8"/>
+                        <StackPanel Orientation="Horizontal">
+                            <ui:Button x:Name="CheckUpdateBtn" Content="Check for Updates" Icon="{ui:SymbolIcon ArrowSync24}" Click="CheckUpdate_Click" Margin="0,0,8,0"/>
+                            <ui:Button x:Name="UpdateBtn" Content="Download &amp; Install" Icon="{ui:SymbolIcon ArrowDownload24}" Appearance="Primary" IsEnabled="False" Click="Update_Click"/>
                         </StackPanel>
-                    </Border>
-
-                    <!-- Recorder card -->
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <Ellipse x:Name="RecorderDot" Width="12" Height="12" Fill="{StaticResource Idle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <TextBlock Text="Session Recorder" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="RecorderStatus" Text="Stopped" Foreground="{StaticResource FgMuted}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                            </StackPanel>
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Background="{StaticResource BgConsole}" BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,8,0">
-                                    <TextBlock x:Name="RecorderPath" Text="(folder not set)" Foreground="{StaticResource FgMuted}" TextTrimming="CharacterEllipsis"/>
-                                </Border>
-                                <Button Grid.Column="1" x:Name="RecorderSelect" Content="Select Folder…" Click="RecorderSelect_Click"/>
-                            </Grid>
-                            <StackPanel Orientation="Horizontal">
-                                <Button x:Name="RecorderStart" Content="▶ Start" Style="{StaticResource AccentButton}" Click="RecorderStart_Click"/>
-                                <Button x:Name="RecorderStop" Content="■ Stop" Click="RecorderStop_Click"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Settings -->
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock Text="Settings" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                            <TextBlock Text="Node executable (leave as 'node' if it's on PATH):" Foreground="{StaticResource FgMuted}" Margin="0,0,0,4"/>
-                            <TextBox x:Name="NodePathBox" Background="{StaticResource BgConsole}" Foreground="{StaticResource Fg}" BorderBrush="{StaticResource Border}" Padding="6,4" LostFocus="NodePathBox_LostFocus"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </ScrollViewer>
-        </TabItem>
-
-        <!-- ===== Bridge console ===== -->
-        <TabItem Header="Bridge Console">
-            <Grid Margin="6,14,6,6">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                <Button Grid.Row="0" Content="Clear" HorizontalAlignment="Left" Margin="0,0,0,8" Click="ClearBridge_Click"/>
-                <TextBox Grid.Row="1" x:Name="BridgeConsole" Style="{StaticResource Console}"/>
-            </Grid>
-        </TabItem>
-
-        <!-- ===== Recorder console ===== -->
-        <TabItem Header="Recorder Console">
-            <Grid Margin="6,14,6,6">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                <Button Grid.Row="0" Content="Clear" HorizontalAlignment="Left" Margin="0,0,0,8" Click="ClearRecorder_Click"/>
-                <TextBox Grid.Row="1" x:Name="RecorderConsole" Style="{StaticResource Console}"/>
-            </Grid>
-        </TabItem>
-    </TabControl>
-</Window>
+                        <TextBox x:Name="UpdateLog" IsReadOnly="True" AcceptsReturn="True" Height="120" Margin="0,10,0,0"
+                                 VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12" Background="Transparent"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</ui:FluentWindow>
