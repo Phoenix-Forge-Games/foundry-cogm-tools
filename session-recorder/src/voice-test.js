@@ -1,6 +1,8 @@
-// Minimal @discordjs/voice connectivity probe. No recording, no transcription —
-// just: can a bot reach VoiceConnectionStatus.Ready on this host/Node version?
-// Run:  node src/voice-test.js    then in Discord: join a voice channel, /voicetest
+// Minimal @discordjs/voice STABILITY probe. No recording, no transcription —
+// join voice, reach Ready, then HOLD for 90s and report whether the connection
+// stays up. This distinguishes a transport-level instability (drops regardless
+// of our code) from a recorder-code problem (bare connection stays rock solid).
+// Run:  node src/voice-test.js   then in Discord: join a voice channel, /voicetest
 import {
   Client,
   GatewayIntentBits,
@@ -28,7 +30,7 @@ const client = new Client({
 
 client.once("clientReady", async () => {
   console.log(`Logged in as ${client.user.tag}`);
-  const cmd = new SlashCommandBuilder().setName("voicetest").setDescription("Bare voice-connect probe").toJSON();
+  const cmd = new SlashCommandBuilder().setName("voicetest").setDescription("Voice stability probe (90s hold)").toJSON();
   const rest = new REST({ version: "10" }).setToken(token);
   for (const [, g] of client.guilds.cache)
     await rest.put(Routes.applicationGuildCommands(client.user.id, g.id), { body: [cmd] });
@@ -39,7 +41,7 @@ client.on("interactionCreate", async (i) => {
   if (!i.isChatInputCommand() || i.commandName !== "voicetest") return;
   const ch = i.member?.voice?.channel;
   if (!ch) { i.reply({ content: "Join a voice channel first.", flags: 1 << 6 }).catch(() => {}); return; }
-  i.reply({ content: `Probing voice in **${ch.name}**… watch the console.`, flags: 1 << 6 }).catch(() => {});
+  i.reply({ content: `Holding voice in **${ch.name}** for 90s — watch the console.`, flags: 1 << 6 }).catch(() => {});
 
   const conn = joinVoiceChannel({
     channelId: ch.id,
@@ -48,16 +50,38 @@ client.on("interactionCreate", async (i) => {
     selfDeaf: false,
     selfMute: true,
   });
-  conn.on("stateChange", (o, n) => console.log(`[voice] ${o.status} -> ${n.status}`));
+
+  let droppedFromReady = false;
+  conn.on("stateChange", (o, n) => {
+    console.log(`[voice] ${o.status} -> ${n.status}`);
+    if (o.status === "ready" && n.status !== "ready" && n.status !== "destroyed") droppedFromReady = true;
+  });
   conn.on("error", (e) => console.error("[voice error]", e.message));
 
   try {
     await entersState(conn, VoiceConnectionStatus.Ready, 30_000);
-    console.log("\n✅✅✅ VOICE READY — @discordjs/voice works on this host. ✅✅✅\n");
+    console.log("\n✅ Reached Ready — now HOLDING for 90s to test stability...\n");
   } catch (e) {
-    console.error(`\n❌❌❌ FAILED: ${e.message} (last state: ${conn.state.status}) ❌❌❌\n`);
+    console.error(`\n❌ Never reached Ready: ${e.message} (last state: ${conn.state.status})\n`);
+    setTimeout(() => { try { conn.destroy(); } catch {} process.exit(0); }, 1000);
+    return;
   }
-  setTimeout(() => { try { conn.destroy(); } catch {} }, 4000);
+
+  const started = Date.now();
+  const iv = setInterval(() => {
+    console.log(`[hold] ${Math.round((Date.now() - started) / 1000)}s — current state: ${conn.state.status}`);
+  }, 5000);
+
+  setTimeout(() => {
+    clearInterval(iv);
+    if (droppedFromReady) {
+      console.log("\n❌❌❌ Connection DROPPED from Ready during the 90s hold. The instability is at the TRANSPORT level (NAT/keepalive/NIC), NOT the recorder code. ❌❌❌\n");
+    } else {
+      console.log("\n✅✅✅ Held Ready for a full 90s with no drops — the bare connection is STABLE. The problem is in the recorder's post-Ready code. ✅✅✅\n");
+    }
+    try { conn.destroy(); } catch {}
+    process.exit(0);
+  }, 90_000);
 });
 
 client.login(token);
