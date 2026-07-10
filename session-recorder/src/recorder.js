@@ -40,29 +40,46 @@ export class SessionRecorder {
     const stamp = new Date(this.startTime).toISOString().replace(/[:.]/g, "-").slice(0, 19);
     this.dir = path.resolve(config.recordingsDir, `session-${stamp}`);
 
-    // Connect exactly like the proven-stable probe: join, log states, wait Ready.
-    this.connection = joinVoiceChannel({
-      channelId: this.channel.id,
-      guildId: this.guild.id,
-      adapterCreator: this.guild.voiceAdapterCreator,
-      selfDeaf: false, // must NOT be deafened to receive audio
-      selfMute: true,
-    });
-    this.connection.on("stateChange", (o, n) => console.log(`[voice] ${o.status} -> ${n.status}`));
-    this.connection.on("error", (err) => console.error("[voice connection error]", err.message));
-
-    try {
-      await entersState(this.connection, VoiceConnectionStatus.Ready, 30_000);
-    } catch (err) {
-      const lastState = this.connection?.state?.status ?? "unknown";
-      try { this.connection.destroy(); } catch {}
-      throw new Error(`Voice connection never became Ready (stuck at "${lastState}"; ${err.message}).`);
-    }
+    await this._connect();
 
     await mkdir(this.dir, { recursive: true });
     this.active = true;
     this.connection.receiver.speaking.on("start", (userId) => this._capture(userId));
     return this.dir;
+  }
+
+  // Connect with clean retry. @discordjs/voice's internal reconnect keeps reusing
+  // a socket that Windows may have killed with WSAECONNRESET (ICMP), so it wedges
+  // in a signalling<->connecting churn. We give each attempt a SHORT window, then
+  // fully tear down and build a brand-new connection (fresh UDP socket), which
+  // dodges the poisoned socket. It connects cleanly on some attempt.
+  async _connect() {
+    const MAX = 6, PER_MS = 8_000;
+    for (let attempt = 1; attempt <= MAX; attempt++) {
+      this.connection = joinVoiceChannel({
+        channelId: this.channel.id,
+        guildId: this.guild.id,
+        adapterCreator: this.guild.voiceAdapterCreator,
+        selfDeaf: false, // must NOT be deafened to receive audio
+        selfMute: true,
+      });
+      this.connection.on("stateChange", (o, n) => console.log(`[voice] ${o.status} -> ${n.status}`));
+      this.connection.on("error", (err) => console.error("[voice connection error]", err.message));
+      try {
+        await entersState(this.connection, VoiceConnectionStatus.Ready, PER_MS);
+        console.log(`[voice] Ready (attempt ${attempt}/${MAX})`);
+        return;
+      } catch {
+        const st = this.connection?.state?.status ?? "unknown";
+        console.warn(`[voice] attempt ${attempt}/${MAX} failed (stuck at "${st}") — full teardown, fresh socket…`);
+        try { this.connection.removeAllListeners(); } catch {}
+        try { this.connection.destroy(); } catch {}
+        this.connection = null;
+        if (attempt < MAX) await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    throw new Error(`Voice connection never became Ready after ${MAX} attempts (see [voice] logs). ` +
+      "The bare probe connects intermittently on this host — likely Windows UDP WSAECONNRESET.");
   }
 
   _nameFor(userId) {
