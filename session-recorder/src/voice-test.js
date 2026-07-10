@@ -17,9 +17,19 @@ import {
   generateDependencyReport,
 } from "@discordjs/voice";
 import prism from "prism-media";
-import { createWriteStream } from "node:fs";
-import { pipeline } from "node:stream";
+import { writeFile } from "node:fs/promises";
 import "dotenv/config";
+
+function wavBuffer(pcm, sampleRate, channels) {
+  const bps = 2, blockAlign = channels * bps;
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVE", 8);
+  h.write("fmt ", 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(channels, 22); h.writeUInt32LE(sampleRate, 24);
+  h.writeUInt32LE(sampleRate * blockAlign, 28); h.writeUInt16LE(blockAlign, 32);
+  h.writeUInt16LE(bps * 8, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
 
 const token = process.env.DISCORD_BOT_TOKEN;
 if (!token) { console.error("No DISCORD_BOT_TOKEN in .env"); process.exit(1); }
@@ -70,22 +80,32 @@ client.on("interactionCreate", async (i) => {
     return;
   }
 
-  // --- THE RECORDING LAYER (same as recorder.js): raw Opus -> Ogg per utterance ---
+  // --- THE RECORDING LAYER (same as recorder.js): decode Opus -> PCM -> WAV ---
   const capturing = new Set();
   conn.receiver.speaking.on("start", (userId) => {
-    if (capturing.has(userId)) return;
-    capturing.add(userId);
-    console.log(`[rec] ${userId} started speaking — capturing`);
-    const opusStream = conn.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: 800 } });
-    const ogg = new prism.opus.OggLogicalBitstream({
-      opusHead: new prism.opus.OpusHead({ channelCount: 2, sampleRate: 48000 }),
-      pageSizeControl: { maxPackets: 10 },
-    });
-    const out = createWriteStream(`./voicetest-${userId}-${Date.now()}.ogg`);
-    pipeline(opusStream, ogg, out, (err) => {
-      capturing.delete(userId);
-      console.log(err ? `[rec] utterance error: ${err.message}` : `[rec] utterance written`);
-    });
+    try {
+      if (capturing.has(userId)) return;
+      capturing.add(userId);
+      console.log(`[rec] ${userId} started speaking — capturing`);
+      const opusStream = conn.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: 800 } });
+      const decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
+      const chunks = [];
+      let finished = false;
+      const finish = async (err) => {
+        if (finished) return; finished = true;
+        capturing.delete(userId);
+        if (err) { console.log(`[rec] utterance error: ${err.message}`); return; }
+        const pcm = Buffer.concat(chunks);
+        if (!pcm.length) return;
+        try { await writeFile(`./voicetest-${userId}-${Date.now()}.wav`, wavBuffer(pcm, 48000, 2)); console.log(`[rec] utterance written (${pcm.length} bytes pcm)`); }
+        catch (e) { console.log(`[rec] write error: ${e.message}`); }
+      };
+      decoder.on("data", (c) => chunks.push(c));
+      decoder.on("error", (e) => finish(e));
+      decoder.on("end", () => finish());
+      opusStream.on("error", (e) => finish(e));
+      opusStream.pipe(decoder);
+    } catch (e) { console.error("[rec] capture threw:", e.message); }
   });
 
   const started = Date.now();
