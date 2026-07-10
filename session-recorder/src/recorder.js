@@ -58,7 +58,26 @@ export class SessionRecorder {
     const stamp = new Date(this.startTime).toISOString().replace(/[:.]/g, "-").slice(0, 19);
     this.dir = path.resolve(config.recordingsDir, `session-${stamp}`);
 
-    await this._connect();
+    // Connect EXACTLY like the proven-stable probe: single attempt, 30s window,
+    // no retry. (A short-window retry was tearing down connections that just
+    // needed a few more seconds of connecting<->connecting to reach Ready.)
+    this.connection = joinVoiceChannel({
+      channelId: this.channel.id,
+      guildId: this.guild.id,
+      adapterCreator: this.guild.voiceAdapterCreator,
+      selfDeaf: false, // must NOT be deafened to receive audio
+      selfMute: true,
+    });
+    this.connection.on("stateChange", (o, n) => console.log(`[voice] ${o.status} -> ${n.status}`));
+    this.connection.on("error", (err) => console.error("[voice connection error]", err.message));
+
+    try {
+      await entersState(this.connection, VoiceConnectionStatus.Ready, 30_000);
+    } catch (err) {
+      const lastState = this.connection?.state?.status ?? "unknown";
+      try { this.connection.destroy(); } catch {}
+      throw new Error(`Voice connection never became Ready (stuck at "${lastState}"; ${err.message}).`);
+    }
 
     await mkdir(this.dir, { recursive: true });
     this.active = true;
@@ -68,37 +87,6 @@ export class SessionRecorder {
       try { this._capture(userId); } catch (e) { console.error("[rec] capture threw:", e.message); }
     });
     return this.dir;
-  }
-
-  // Connect with clean retry: give each attempt a short window, then fully tear
-  // down and build a fresh connection (new socket) rather than reusing one that
-  // wedged in a signalling<->connecting churn.
-  async _connect() {
-    const MAX = 6, PER_MS = 8_000;
-    for (let attempt = 1; attempt <= MAX; attempt++) {
-      this.connection = joinVoiceChannel({
-        channelId: this.channel.id,
-        guildId: this.guild.id,
-        adapterCreator: this.guild.voiceAdapterCreator,
-        selfDeaf: false, // must NOT be deafened to receive audio
-        selfMute: true,
-      });
-      this.connection.on("stateChange", (o, n) => console.log(`[voice] ${o.status} -> ${n.status}`));
-      this.connection.on("error", (err) => console.error("[voice connection error]", err.message));
-      try {
-        await entersState(this.connection, VoiceConnectionStatus.Ready, PER_MS);
-        console.log(`[voice] Ready (attempt ${attempt}/${MAX})`);
-        return;
-      } catch {
-        const st = this.connection?.state?.status ?? "unknown";
-        console.warn(`[voice] attempt ${attempt}/${MAX} failed (stuck at "${st}") — full teardown, fresh socket…`);
-        try { this.connection.removeAllListeners(); } catch {}
-        try { this.connection.destroy(); } catch {}
-        this.connection = null;
-        if (attempt < MAX) await new Promise((r) => setTimeout(r, 1500));
-      }
-    }
-    throw new Error(`Voice connection never became Ready after ${MAX} attempts (see [voice] logs).`);
   }
 
   _nameFor(userId) {
