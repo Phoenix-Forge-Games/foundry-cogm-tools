@@ -6,7 +6,7 @@ import {
   Routes,
   ChannelType,
 } from "discord.js";
-import { joinVoiceChannel, getVoiceConnection, generateDependencyReport } from "@discordjs/voice";
+import { generateDependencyReport } from "@discordjs/voice";
 import { config } from "./config.js";
 import { SessionRecorder } from "./recorder.js";
 import { transcribeSession } from "./transcribe.js";
@@ -60,31 +60,6 @@ console.log(generateDependencyReport());
 
 client.once("clientReady", async () => {
   console.log(`Logged in as ${client.user.tag}`);
-
-  // Clean up any leftover/ghost voice connections from a previous run.
-  for (const [, guild] of client.guilds.cache) {
-    try {
-      const me = guild.members.me;
-      if (me?.voice?.channel) {
-        // Leave via the voice gateway (no Move Members permission required).
-        const existing = getVoiceConnection(guild.id);
-        if (existing) {
-          existing.destroy();
-        } else {
-          const conn = joinVoiceChannel({
-            channelId: me.voice.channel.id,
-            guildId: guild.id,
-            adapterCreator: guild.voiceAdapterCreator,
-          });
-          conn.destroy();
-        }
-        console.log(`Cleaned up leftover voice connection in ${guild.name}`);
-      }
-    } catch (err) {
-      console.warn("Voice cleanup failed:", err.message);
-    }
-  }
-
   await registerCommands();
   client.user.setPresence({ activities: [{ name: "for /session start" }], status: "online" });
   console.log("Recorder ready.");

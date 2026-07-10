@@ -4,7 +4,6 @@ import {
   EndBehaviorType,
   entersState,
   VoiceConnectionStatus,
-  VoiceConnectionDisconnectReason,
 } from "@discordjs/voice";
 import prism from "prism-media";
 import { createWriteStream, openSync, closeSync } from "node:fs";
@@ -37,8 +36,10 @@ export class SessionRecorder {
     this.startTime = Date.now();
     const stamp = new Date(this.startTime).toISOString().replace(/[:.]/g, "-").slice(0, 19);
     this.dir = path.resolve(config.recordingsDir, `session-${stamp}`);
-    await mkdir(this.dir, { recursive: true });
 
+    // --- Connect EXACTLY like the bare probe (voice-test.js) that works. ---
+    // No reconnect handler, no pre-connect fs work — just join, log states, wait
+    // for Ready. Anything beyond this gets added back only after this is proven.
     this.connection = joinVoiceChannel({
       channelId: this.channel.id,
       guildId: this.guild.id,
@@ -46,47 +47,19 @@ export class SessionRecorder {
       selfDeaf: false, // must NOT be deafened to receive audio
       selfMute: true,
     });
-
-    // --- Diagnostics: surface exactly which handshake stage fails. ---
-    // Signalling -> Connecting -> Ready. Stuck at Connecting == UDP/IP-discovery
-    // (firewall / NAT / stale VPN adapter). A WebSocket close code (4017 DAVE,
-    // 4006 session invalid, etc.) means it died at the gateway stage.
-    this.connection.on("stateChange", (o, n) => {
-      console.log(`[voice] state: ${o.status} -> ${n.status}`);
-    });
+    this.connection.on("stateChange", (o, n) => console.log(`[voice] ${o.status} -> ${n.status}`));
     this.connection.on("error", (err) => console.error("[voice connection error]", err.message));
-    // On a laggy link the connection will drop mid-session. Try to recover
-    // (Discord may hand us a new session) before giving up, so long sessions
-    // self-heal instead of dying on a transient blip.
-    this.connection.on(VoiceConnectionStatus.Disconnected, async (_o, n) => {
-      const code = n.reason === VoiceConnectionDisconnectReason.WebSocketClose ? ` (ws code ${n.closeCode})` : "";
-      console.warn(`[voice] disconnected${code} — attempting recovery…`);
-      try {
-        await Promise.race([
-          entersState(this.connection, VoiceConnectionStatus.Signalling, 5_000),
-          entersState(this.connection, VoiceConnectionStatus.Connecting, 5_000),
-        ]);
-        // Reconnecting — let @discordjs/voice re-establish the session.
-      } catch {
-        if (this.active) console.warn("[voice] could not recover — destroying connection.");
-        try { this.connection.destroy(); } catch {}
-      }
-    });
 
     try {
       await entersState(this.connection, VoiceConnectionStatus.Ready, 30_000);
     } catch (err) {
       const lastState = this.connection?.state?.status ?? "unknown";
       try { this.connection.destroy(); } catch {}
-      throw new Error(
-        `Voice connection never became Ready (stuck at "${lastState}"; ${err.message}). ` +
-        (lastState === VoiceConnectionStatus.Connecting
-          ? "Reached Connecting but not Ready => UDP/IP-discovery blocked (host firewall or stale VPN adapter)."
-          : lastState === VoiceConnectionStatus.Signalling
-          ? "Stuck at Signalling => voice WebSocket/gateway never answered (check the [voice] websocket close code above)."
-          : "See the [voice] state/close logs above.")
-      );
+      throw new Error(`Voice connection never became Ready (stuck at "${lastState}"; ${err.message}).`);
     }
+
+    // Connected — now it's safe to touch the filesystem and start receiving.
+    await mkdir(this.dir, { recursive: true });
     this.active = true;
     this.connection.receiver.speaking.on("start", (userId) =>
       this._onUserSpeak(userId, this.connection.receiver)
