@@ -2,6 +2,6 @@ name: build
 on: [push, workflow_dispatch]
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - run: echo hello
