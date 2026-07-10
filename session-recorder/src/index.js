@@ -133,7 +133,9 @@ client.on("interactionCreate", async (interaction) => {
 
   if (sub === "start") {
     // Ack immediately — voice setup can take seconds; never miss the 3s window.
-    await safe(interaction.deferReply());
+    // Fire-and-forget (not awaited) so a slow ack round-trip doesn't hold up the
+    // work; respond() falls back to a channel message if the token is dead.
+    safe(interaction.deferReply());
     if (recorders.get(guild.id)?.active) {
       return respond(interaction, "Already recording. Use `/session stop` first.");
     }
@@ -158,7 +160,7 @@ client.on("interactionCreate", async (interaction) => {
   }
 
   if (sub === "stop") {
-    await safe(interaction.deferReply());
+    safe(interaction.deferReply());
     const rec = recorders.get(guild.id);
     if (!rec?.active) {
       return respond(interaction, "Not currently recording.");
