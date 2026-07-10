@@ -144,9 +144,9 @@ client.on("interactionCreate", async (interaction) => {
       const { dir, manifest } = await rec.stop();
       recorders.delete(guild.id);
       const mins = Math.round(manifest.durationMs / 60000);
-      const lines = manifest.tracks
-        .map((t) => `• ${t.username}: ${Math.round(t.durationMs / 60000)}m`)
-        .join("\n");
+      const lines = (manifest.speakers ?? [])
+        .map((s) => `• ${s.username}: ${s.utterances} utterance(s)`)
+        .join("\n") || "• (no speech captured)";
       console.log("Saved session to", dir);
       if (config.autoTranscribe && config.deepgramKey) {
         await respond(interaction,

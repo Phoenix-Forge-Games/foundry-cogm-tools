@@ -1,5 +1,5 @@
-// Transcribe a recorded session's per-speaker WAV tracks with Deepgram Nova-3,
-// applying the campaign keyterm glossary, and merge into one timestamped,
+// Transcribe a recorded session's per-utterance Ogg/Opus files with Deepgram
+// Nova-3, applying the campaign keyterm glossary, and merge into one timestamped,
 // speaker-labeled transcript.
 //
 //   node src/transcribe.js [sessionDir]
@@ -75,34 +75,39 @@ export async function transcribeSession(sessionDir) {
   if (!config.deepgramKey) throw new Error("DEEPGRAM_API_KEY not set in .env");
   const manifest = JSON.parse(readFileSync(path.join(sessionDir, "manifest.json"), "utf8"));
   const keyterms = loadKeyterms();
+  // New format: one Ogg/Opus file per utterance, each tagged with its session
+  // offset. (Falls back to the legacy per-track WAV manifest if present.)
+  const items = manifest.utterances
+    ? manifest.utterances.map((u) => ({ file: u.file, speaker: u.username, offset: (u.startOffsetMs ?? 0) / 1000 }))
+    : (manifest.tracks ?? []).map((t) => ({ file: t.file, speaker: t.username, offset: 0 }));
   console.log(`Session: ${sessionDir}`);
-  console.log(`Tracks: ${manifest.tracks.length} | keyterms: ${keyterms.length}`);
+  console.log(`Utterances: ${items.length} | keyterms: ${keyterms.length}`);
 
   const all = [];
-  for (const tr of manifest.tracks) {
-    const wav = path.join(sessionDir, tr.file);
-    if (!existsSync(wav)) { console.warn(`  skip ${tr.username}: missing ${tr.file}`); continue; }
-    process.stdout.write(`  transcribing ${tr.username} (${Math.round(tr.durationMs / 1000)}s)... `);
+  let done = 0;
+  for (const it of items) {
+    const file = path.join(sessionDir, it.file);
+    if (!existsSync(file)) { console.warn(`  skip ${it.speaker}: missing ${it.file}`); continue; }
     try {
-      const segs = await transcribeTrack(wav, keyterms);
-      for (const s of segs) all.push({ ...s, speaker: tr.username });
-      console.log(`${segs.length} utterances`);
-    } catch (e) { console.log(`ERROR ${e.message}`); }
+      const segs = await transcribeTrack(file, keyterms);
+      for (const s of segs) if (s.text) all.push({ start: s.start + it.offset, end: s.end + it.offset, text: s.text, speaker: it.speaker });
+    } catch (e) { console.log(`  ${it.speaker} (${it.file}) ERROR ${e.message}`); }
+    if (++done % 10 === 0 || done === items.length) process.stdout.write(`\r  transcribed ${done}/${items.length}`);
   }
+  process.stdout.write("\n");
 
   all.sort((a, b) => a.start - b.start);
   const lines = all.map((u) => `[${fmt(u.start)}] ${u.speaker}: ${u.text}`);
   const header = `# Session transcript\n# ${manifest.startTime} | channel: ${manifest.channel}\n\n`;
   writeFileSync(path.join(sessionDir, "transcript.txt"), header + lines.join("\n") + "\n");
   writeFileSync(path.join(sessionDir, "transcript.json"), JSON.stringify({ session: manifest, utterances: all }, null, 2));
-  console.log(`\nWrote transcript.txt (${lines.length} lines) and transcript.json to the session folder.`);
+  console.log(`Wrote transcript.txt (${lines.length} lines) and transcript.json to the session folder.`);
 
   // Delete audio after a successful transcription unless KEEP_AUDIO=true.
   if (all.length && !config.keepAudio) {
     let freed = 0;
-    for (const tr of manifest.tracks) {
-      const f = path.join(sessionDir, tr.file);
-      try { unlinkSync(f); freed++; } catch {}
+    for (const it of items) {
+      try { unlinkSync(path.join(sessionDir, it.file)); freed++; } catch {}
     }
     console.log(`Deleted ${freed} audio file(s) (KEEP_AUDIO not set). Transcript retained.`);
   }

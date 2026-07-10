@@ -6,16 +6,17 @@ import {
   VoiceConnectionStatus,
 } from "@discordjs/voice";
 import prism from "prism-media";
-import { createWriteStream, openSync, closeSync } from "node:fs";
+import { createWriteStream } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
+import { pipeline } from "node:stream";
 import path from "node:path";
 import { config } from "./config.js";
-import { writeWavHeader, patchWavSizes } from "./wav.js";
 
-// REVERTED to the known-good 48 kHz stereo WAV recorder (matches the version
-// that recorded successfully). No resampling / MP3 on the hot path.
-const { sampleRate, channels, bytesPerSample } = config.audio; // 48000, 2, 2
-const BYTES_PER_MS = (sampleRate * channels * bytesPerSample) / 1000;
+// Capture each utterance's raw Opus straight into an Ogg/Opus file — NO live
+// decoding, NO synchronous file I/O, NO silence gap-fill. Nothing heavy runs on
+// the event loop, so the voice connection's keepalive never starves. Decoding
+// happens later at transcription time (Deepgram ingests Ogg/Opus directly).
+// This is the official @discordjs/voice recording pattern.
 
 export class SessionRecorder {
   constructor(guild, voiceChannel) {
@@ -23,7 +24,9 @@ export class SessionRecorder {
     this.channel = voiceChannel;
     this.startTime = null;
     this.dir = null;
-    this.tracks = new Map();
+    this.utterances = []; // { userId, username, file, startOffsetMs }
+    this.capturing = new Set(); // userIds with an in-flight utterance stream
+    this.openStreams = 0;
     this.active = false;
     this.connection = null;
   }
@@ -37,9 +40,7 @@ export class SessionRecorder {
     const stamp = new Date(this.startTime).toISOString().replace(/[:.]/g, "-").slice(0, 19);
     this.dir = path.resolve(config.recordingsDir, `session-${stamp}`);
 
-    // --- Connect EXACTLY like the bare probe (voice-test.js) that works. ---
-    // No reconnect handler, no pre-connect fs work — just join, log states, wait
-    // for Ready. Anything beyond this gets added back only after this is proven.
+    // Connect exactly like the proven-stable probe: join, log states, wait Ready.
     this.connection = joinVoiceChannel({
       channelId: this.channel.id,
       guildId: this.guild.id,
@@ -58,82 +59,60 @@ export class SessionRecorder {
       throw new Error(`Voice connection never became Ready (stuck at "${lastState}"; ${err.message}).`);
     }
 
-    // Connected — now it's safe to touch the filesystem and start receiving.
     await mkdir(this.dir, { recursive: true });
     this.active = true;
-    this.connection.receiver.speaking.on("start", (userId) =>
-      this._onUserSpeak(userId, this.connection.receiver)
-    );
+    this.connection.receiver.speaking.on("start", (userId) => this._capture(userId));
     return this.dir;
   }
 
-  _trackFor(userId) {
-    let t = this.tracks.get(userId);
-    if (t) return t;
+  _nameFor(userId) {
     const member = this.channel.members.get(userId);
-    const username = (member?.displayName || member?.user?.username || userId)
+    return (member?.displayName || member?.user?.username || userId)
       .replace(/[^a-z0-9 _-]/gi, "").trim() || userId;
-    const filePath = path.join(this.dir, `${username}-${userId}.wav`);
-    const fd = openSync(filePath, "w");
-    writeWavHeader(fd, config.audio, 0);
-    closeSync(fd);
-    t = {
-      userId, username, filePath,
-      stream: createWriteStream(filePath, { flags: "r+", start: 44 }),
-      writtenBytes: 0,
-      speaking: false,
-    };
-    this.tracks.set(userId, t);
-    return t;
   }
 
-  _onUserSpeak(userId, receiver) {
+  // One Ogg/Opus file per utterance. Fully async; nothing blocks the event loop.
+  _capture(userId) {
     if (!this.active) return;
-    const track = this._trackFor(userId);
-    if (track.speaking) return;
-    track.speaking = true;
+    if (this.capturing.has(userId)) return; // already recording this user's current utterance
+    this.capturing.add(userId);
 
-    const targetBytes = Math.floor(this.now() * BYTES_PER_MS);
-    let gap = targetBytes - track.writtenBytes;
-    if (gap > 0) {
-      const CHUNK = 96000;
-      let remaining = gap - (gap % (channels * bytesPerSample));
-      while (remaining > 0) {
-        const n = Math.min(CHUNK, remaining);
-        track.stream.write(Buffer.alloc(n));
-        track.writtenBytes += n;
-        remaining -= n;
-      }
-    }
+    const username = this._nameFor(userId);
+    const startOffsetMs = this.now();
+    const file = `${username}-${userId}-${startOffsetMs}.ogg`;
+    const filePath = path.join(this.dir, file);
 
-    const opus = receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: 800 } });
-    const decoder = new prism.opus.Decoder({ rate: sampleRate, channels, frameSize: 960 });
-    decoder.on("data", (chunk) => {
-      track.stream.write(chunk);
-      track.writtenBytes += chunk.length;
+    const opusStream = this.connection.receiver.subscribe(userId, {
+      end: { behavior: EndBehaviorType.AfterSilence, duration: 800 },
     });
-    const done = () => { track.speaking = false; };
-    opus.on("error", done);
-    decoder.on("error", done);
-    opus.on("end", done);
-    opus.pipe(decoder);
+    const ogg = new prism.opus.OggLogicalBitstream({
+      opusHead: new prism.opus.OpusHead({ channelCount: 2, sampleRate: config.audio.sampleRate }),
+      pageSizeControl: { maxPackets: 10 },
+    });
+    const out = createWriteStream(filePath);
+    this.openStreams++;
+    this.utterances.push({ userId, username, file, startOffsetMs });
+
+    pipeline(opusStream, ogg, out, (err) => {
+      this.capturing.delete(userId);
+      this.openStreams--;
+      if (err) console.error(`[rec] ${username} utterance error:`, err.message);
+    });
   }
 
   async stop() {
     this.active = false;
     const conn = getVoiceConnection(this.guild.id);
     if (conn) conn.destroy();
+    // Let any in-flight utterance pipelines flush their final pages to disk.
+    for (let i = 0; i < 20 && this.openStreams > 0; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
 
-    const summaries = [];
-    for (const t of this.tracks.values()) {
-      await new Promise((res) => t.stream.end(res));
-      patchWavSizes(t.filePath, t.writtenBytes);
-      summaries.push({
-        userId: t.userId,
-        username: t.username,
-        file: path.basename(t.filePath),
-        durationMs: Math.round(t.writtenBytes / BYTES_PER_MS),
-      });
+    const byUser = new Map();
+    for (const u of this.utterances) {
+      if (!byUser.has(u.userId)) byUser.set(u.userId, { userId: u.userId, username: u.username, utterances: 0 });
+      byUser.get(u.userId).utterances++;
     }
 
     const manifest = {
@@ -141,8 +120,9 @@ export class SessionRecorder {
       channel: this.channel.name,
       startTime: new Date(this.startTime).toISOString(),
       durationMs: this.now(),
-      audio: config.audio,
-      tracks: summaries,
+      format: "ogg/opus",
+      speakers: [...byUser.values()],
+      utterances: this.utterances.sort((a, b) => a.startOffsetMs - b.startOffsetMs),
     };
     await writeFile(path.join(this.dir, "manifest.json"), JSON.stringify(manifest, null, 2));
     return { dir: this.dir, manifest };
