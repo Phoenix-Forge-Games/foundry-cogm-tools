@@ -12,6 +12,7 @@ import { npcTools } from "./npc.js";
 import { imageTools } from "./images.js";
 import { cogmTools } from "./cogm.js";
 import { chatTools } from "./chat.js";
+import { macroTools } from "./macros.js";
 
 export const allTools = [
   ...worldTools,
@@ -28,4 +29,5 @@ export const allTools = [
   ...imageTools,
   ...cogmTools,
   ...chatTools,
+  ...macroTools,
 ];
