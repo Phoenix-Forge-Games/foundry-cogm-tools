@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { foundry } from "../foundry-client.js";
+import { requireConfirm } from "../confirm.js";
 
 /**
  * Journal tools. In v13 a JournalEntry contains one or more JournalEntryPages;
@@ -248,15 +249,16 @@ export const journalTools = [
   {
     name: "delete_journal_page",
     description:
-      "Delete a single page from a journal entry. Find the entry by id/name and the page by pageId or pageName. DESTRUCTIVE. Refuses if it's the entry's only page (delete the whole entry with delete_journal instead).",
+      "Delete a single page from a journal entry (entry by id/name, page by pageId/pageName). DESTRUCTIVE — two-step: first call previews + returns a `confirm` token, second call with the token deletes. Refuses the entry's only page (use delete_journal instead).",
     schema: {
       id: z.string().optional(),
       name: z.string().optional().describe("Entry name (substring) if id unknown."),
       pageId: z.string().optional(),
       pageName: z.string().optional().describe("Page name (substring) if pageId unknown."),
+      confirm: z.string().optional().describe("Confirmation token from the preview call."),
     },
-    handler: (args) =>
-      foundry.run(
+    handler: async (args) => {
+      const found = await foundry.run(
         `
         const { id, name, pageId, pageName } = args;
         let e = id ? game.journal.get(id) : null;
@@ -266,30 +268,61 @@ export const journalTools = [
         if (!page && pageName) { const pn = pageName.toLowerCase(); page = e.pages.find(p => p.name.toLowerCase() === pn) || e.pages.find(p => p.name.toLowerCase().includes(pn)); }
         if (!page) return { error: "Page not found; specify pageId or pageName." };
         if (e.pages.size <= 1) return { error: "That's the entry's only page — use delete_journal to remove the whole entry." };
+        return { journalId: e.id, journal: e.name, pageId: page.id, page: page.name };
+        `,
+        args
+      );
+      if (found?.error) return found;
+      const gate = requireConfirm(args, "jpage:" + found.pageId, found);
+      if (gate) return gate;
+      return await foundry.run(
+        `
+        const e = game.journal.get(args.journalId);
+        if (!e) return { error: "Journal entry no longer exists." };
+        const page = e.pages.get(args.pageId);
+        if (!page) return { error: "Page no longer exists." };
         const info = { pageId: page.id, page: page.name };
         await e.deleteEmbeddedDocuments("JournalEntryPage", [page.id]);
         return { journalId: e.id, journal: e.name, deleted: info };
         `,
-        args
-      ),
+        { journalId: found.journalId, pageId: found.pageId }
+      );
+    },
   },
 
   {
     name: "delete_journal",
-    description: "Delete a journal entry by id (preferred) or exact name. DESTRUCTIVE. Refuses ambiguous name matches.",
-    schema: { id: z.string().optional(), name: z.string().optional() },
-    handler: (args) =>
-      foundry.run(
+    description:
+      "Delete a journal entry by id (preferred) or exact name. DESTRUCTIVE — two-step: first call previews + returns a `confirm` token, second call with the token deletes. Refuses ambiguous name matches.",
+    schema: {
+      id: z.string().optional(),
+      name: z.string().optional(),
+      confirm: z.string().optional().describe("Confirmation token from the preview call."),
+    },
+    handler: async (args) => {
+      const found = await foundry.run(
         `
         const { id, name } = args;
         let e = id ? game.journal.get(id) : null;
         if (!e && name) { const m = game.journal.filter(x => x.name === name); if (m.length > 1) return { error: "Multiple entries named '" + name + "'; use id." }; e = m[0]; }
         if (!e) return { error: "Journal entry not found." };
+        return { id: e.id, name: e.name, pages: e.pages.size };
+        `,
+        args
+      );
+      if (found?.error) return found;
+      const gate = requireConfirm(args, "journal:" + found.id, found);
+      if (gate) return gate;
+      return await foundry.run(
+        `
+        const e = game.journal.get(args.id);
+        if (!e) return { error: "Journal entry no longer exists (id " + args.id + ")." };
         const info = { id: e.id, name: e.name };
         await e.delete();
         return { deleted: info };
         `,
-        args
-      ),
+        { id: found.id }
+      );
+    },
   },
 ];

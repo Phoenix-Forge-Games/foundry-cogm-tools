@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { foundry } from "../foundry-client.js";
+import { requireConfirm } from "../confirm.js";
 
 export const sceneTools = [
   {
@@ -220,69 +221,115 @@ export const sceneTools = [
   {
     name: "delete_scene",
     description:
-      "Delete a scene by id (preferred) or exact name. DESTRUCTIVE. Refuses ambiguous name matches and refuses the currently active scene.",
-    schema: { id: z.string().optional(), name: z.string().optional() },
-    handler: (args) =>
-      foundry.run(
+      "Delete a scene by id (preferred) or exact name. DESTRUCTIVE — two-step: first call previews + returns a `confirm` token, second call with the token deletes. Refuses ambiguous name matches and the active scene.",
+    schema: {
+      id: z.string().optional(),
+      name: z.string().optional(),
+      confirm: z.string().optional().describe("Confirmation token from the preview call."),
+    },
+    handler: async (args) => {
+      const found = await foundry.run(
         `
         const { id, name } = args;
         let s = id ? game.scenes.get(id) : null;
         if (!s && name) { const m = game.scenes.filter(x => x.name === name); if (m.length > 1) return { error: "Multiple scenes named '" + name + "'; use id." }; s = m[0]; }
         if (!s) return { error: "Scene not found." };
         if (s.active) return { error: "Refusing to delete the active scene; activate another first." };
+        return { id: s.id, name: s.name, tokens: s.tokens.size, walls: s.walls.size };
+        `,
+        args
+      );
+      if (found?.error) return found;
+      const gate = requireConfirm(args, "scene:" + found.id, found);
+      if (gate) return gate;
+      return await foundry.run(
+        `
+        const s = game.scenes.get(args.id);
+        if (!s) return { error: "Scene no longer exists (id " + args.id + ")." };
+        if (s.active) return { error: "Scene is now active; refusing to delete." };
         const info = { id: s.id, name: s.name };
         await s.delete();
         return { deleted: info };
         `,
-        args
-      ),
+        { id: found.id }
+      );
+    },
   },
 
   {
     name: "delete_tokens",
     description:
-      "Remove tokens from a scene — to undo a bad place_tokens run. Provide scene (id/name) and one of: tokenIds (array), actor (name/id — removes all its tokens), or all:true (clears every token).",
+      "Remove tokens from a scene — to undo a bad place_tokens run. Provide scene (id/name) and one of: tokenIds (array), actor (name/id — removes all its tokens), or all:true. DESTRUCTIVE — two-step: first call previews the tokens + returns a `confirm` token, second call with the token removes them.",
     schema: {
       scene: z.string(),
       tokenIds: z.array(z.string()).optional(),
       actor: z.string().optional(),
       all: z.boolean().optional(),
+      confirm: z.string().optional().describe("Confirmation token from the preview call."),
     },
-    handler: (args) =>
-      foundry.run(
+    handler: async (args) => {
+      const found = await foundry.run(
         `
         const { scene, tokenIds, actor, all } = args;
         const s = game.scenes.get(scene) || game.scenes.find(x => x.name === scene) || game.scenes.find(x => x.name.toLowerCase().includes(scene.toLowerCase()));
         if (!s) return { error: "Scene not found." };
-        let ids = [];
-        if (all) ids = s.tokens.map(t => t.id);
-        else if (tokenIds?.length) ids = tokenIds;
-        else if (actor) { const al = actor.toLowerCase(); ids = s.tokens.filter(t => t.actorId === actor || (t.name||"").toLowerCase().includes(al) || (t.actor?.name||"").toLowerCase().includes(al)).map(t => t.id); }
+        let toks = [];
+        if (all) toks = s.tokens.contents;
+        else if (tokenIds?.length) toks = s.tokens.filter(t => tokenIds.includes(t.id));
+        else if (actor) { const al = actor.toLowerCase(); toks = s.tokens.filter(t => t.actorId === actor || (t.name||"").toLowerCase().includes(al) || (t.actor?.name||"").toLowerCase().includes(al)); }
         else return { error: "Specify tokenIds, actor, or all:true." };
-        if (!ids.length) return { scene: s.name, removed: 0 };
-        await s.deleteEmbeddedDocuments("Token", ids);
-        return { scene: s.name, removed: ids.length };
+        return { sceneId: s.id, scene: s.name, ids: toks.map(t => t.id), tokens: toks.map(t => t.name), count: toks.length };
         `,
         args
-      ),
+      );
+      if (found?.error) return found;
+      if (!found.count) return { scene: found.scene, removed: 0 };
+      const gate = requireConfirm(args, "tokens:" + found.sceneId + ":" + found.ids.join(","), { scene: found.scene, count: found.count, tokens: found.tokens });
+      if (gate) return gate;
+      return await foundry.run(
+        `
+        const s = game.scenes.get(args.sceneId);
+        if (!s) return { error: "Scene no longer exists." };
+        await s.deleteEmbeddedDocuments("Token", args.ids);
+        return { scene: s.name, removed: args.ids.length };
+        `,
+        { sceneId: found.sceneId, ids: found.ids }
+      );
+    },
   },
 
   {
     name: "clear_walls",
     description:
-      "Remove ALL walls from a scene (id/name) so add_walls can be redone from scratch. DESTRUCTIVE for that scene's walls only.",
-    schema: { scene: z.string() },
-    handler: (args) =>
-      foundry.run(
+      "Remove ALL walls from a scene (id/name) so add_walls can be redone. DESTRUCTIVE — two-step: first call previews the wall count + returns a `confirm` token, second call with the token clears them.",
+    schema: {
+      scene: z.string(),
+      confirm: z.string().optional().describe("Confirmation token from the preview call."),
+    },
+    handler: async (args) => {
+      const found = await foundry.run(
         `
         const { scene } = args;
         const s = game.scenes.get(scene) || game.scenes.find(x => x.name === scene) || game.scenes.find(x => x.name.toLowerCase().includes(scene.toLowerCase()));
         if (!s) return { error: "Scene not found." };
+        return { sceneId: s.id, scene: s.name, wallCount: s.walls.size };
+        `,
+        args
+      );
+      if (found?.error) return found;
+      if (!found.wallCount) return { scene: found.scene, wallsRemoved: 0 };
+      const gate = requireConfirm(args, "walls:" + found.sceneId, { scene: found.scene, wallCount: found.wallCount });
+      if (gate) return gate;
+      return await foundry.run(
+        `
+        const s = game.scenes.get(args.sceneId);
+        if (!s) return { error: "Scene no longer exists." };
         const ids = s.walls.map(w => w.id);
         if (ids.length) await s.deleteEmbeddedDocuments("Wall", ids);
         return { scene: s.name, wallsRemoved: ids.length };
         `,
-        args
-      ),
+        { sceneId: found.sceneId }
+      );
+    },
   },
 ];

@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
 import { foundry } from "../foundry-client.js";
+import { requireConfirm } from "../confirm.js";
 
 /**
  * Item tools. Covers the world item directory (game.items). Items owned by an
@@ -278,20 +279,36 @@ export const itemTools = [
   {
     name: "delete_item",
     description:
-      "Delete a world item by id (preferred) or exact name. DESTRUCTIVE. Refuses ambiguous name matches. Does NOT affect copies already on actors.",
-    schema: { id: z.string().optional(), name: z.string().optional() },
-    handler: (args) =>
-      foundry.run(
+      "Delete a world item by id (preferred) or exact name. DESTRUCTIVE — two-step: first call previews + returns a `confirm` token, second call with the token deletes. Refuses ambiguous name matches. Does NOT affect copies already on actors.",
+    schema: {
+      id: z.string().optional(),
+      name: z.string().optional(),
+      confirm: z.string().optional().describe("Confirmation token from the preview call."),
+    },
+    handler: async (args) => {
+      const found = await foundry.run(
         `
         const { id, name } = args;
         let i = id ? game.items.get(id) : null;
         if (!i && name) { const m = game.items.filter(x => x.name === name); if (m.length > 1) return { error: "Multiple world items named '" + name + "'; use id." }; i = m[0]; }
         if (!i) return { error: "Item not found." };
+        return { id: i.id, name: i.name, type: i.type };
+        `,
+        args
+      );
+      if (found?.error) return found;
+      const gate = requireConfirm(args, "item:" + found.id, found);
+      if (gate) return gate;
+      return await foundry.run(
+        `
+        const i = game.items.get(args.id);
+        if (!i) return { error: "Item no longer exists (id " + args.id + ")." };
         const info = { id: i.id, name: i.name, type: i.type };
         await i.delete();
         return { deleted: info };
         `,
-        args
-      ),
+        { id: found.id }
+      );
+    },
   },
 ];

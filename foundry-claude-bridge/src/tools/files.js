@@ -2,6 +2,7 @@ import { z } from "zod";
 import { readdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
+import { requireConfirm } from "../confirm.js";
 
 /**
  * Filesystem tools operating on Foundry's Data directory (Node-side, since the
@@ -74,9 +75,10 @@ export const fileTools = [
   {
     name: "delete_asset",
     description:
-      "Delete a file under the Foundry Data/Assets directory. DESTRUCTIVE; sandboxed to Assets. Does not update references — only use for unused/generated files.",
+      "Delete a file under the Foundry Data/Assets directory. Sandboxed to Assets; does not update references — only for unused/generated files. DESTRUCTIVE — two-step: first call previews + returns a `confirm` token, second call with the token deletes.",
     schema: {
       path: z.string().describe("Path relative to the Data root, e.g. 'Assets/AI/smoke-test-portrait.png'."),
+      confirm: z.string().optional().describe("Confirmation token from the preview call."),
     },
     handler: async (args) => {
       const root = path.resolve(config.foundry.dataPath);
@@ -85,6 +87,14 @@ export const fileTools = [
       if (!target.startsWith(assetsDir + path.sep)) {
         throw new Error("Only files under Assets can be deleted.");
       }
+      let sizeKB = null;
+      try {
+        const st = await stat(target);
+        if (!st.isFile()) return { error: `Not a file: ${args.path}` };
+        sizeKB = Math.round(st.size / 1024);
+      } catch { return { error: `File not found: ${args.path}` }; }
+      const gate = requireConfirm(args, "asset:" + target, { path: args.path, sizeKB });
+      if (gate) return gate;
       await unlink(target);
       return { deleted: args.path };
     },

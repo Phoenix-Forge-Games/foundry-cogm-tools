@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { foundry } from "../foundry-client.js";
+import { requireConfirm } from "../confirm.js";
 
 /**
  * Actor + folder creation tools for building module content.
@@ -243,43 +244,73 @@ export const npcTools = [
 
   {
     name: "delete_actor",
-    description: "Delete an actor by id (preferred) or exact name. DESTRUCTIVE. Refuses ambiguous name matches.",
-    schema: { id: z.string().optional(), name: z.string().optional() },
-    handler: (args) =>
-      foundry.run(
+    description:
+      "Delete an actor by id (preferred) or exact name. DESTRUCTIVE — two-step: the first call deletes nothing and returns a preview + a one-time `confirm` token; call again with that token to actually delete. Refuses ambiguous name matches.",
+    schema: {
+      id: z.string().optional(),
+      name: z.string().optional(),
+      confirm: z.string().optional().describe("Confirmation token from the preview call."),
+    },
+    handler: async (args) => {
+      const found = await foundry.run(
         `
         const { id, name } = args;
         let a = id ? game.actors.get(id) : null;
         if (!a && name) { const m = game.actors.filter(x => x.name === name); if (m.length > 1) return { error: "Multiple actors named '" + name + "'; use id." }; a = m[0]; }
         if (!a) return { error: "Actor not found." };
+        return { id: a.id, name: a.name, type: a.type, items: a.items.size };
+        `,
+        args
+      );
+      if (found?.error) return found;
+      const gate = requireConfirm(args, "actor:" + found.id, found);
+      if (gate) return gate;
+      return await foundry.run(
+        `
+        const a = game.actors.get(args.id);
+        if (!a) return { error: "Actor no longer exists (id " + args.id + ")." };
         const info = { id: a.id, name: a.name };
         await a.delete();
         return { deleted: info };
         `,
-        args
-      ),
+        { id: found.id }
+      );
+    },
   },
 
   {
     name: "delete_folder",
     description:
-      "Delete a folder by name + type (default Actor). deleteContents:true also deletes documents & subfolders inside (DESTRUCTIVE); false removes just the folder and contents move up a level.",
+      "Delete a folder by name + type (default Actor). deleteContents:true also deletes documents & subfolders inside; false moves contents up a level. DESTRUCTIVE — two-step: first call previews + returns a `confirm` token, second call with the token deletes.",
     schema: {
       name: z.string(),
       type: z.string().optional(),
       deleteContents: z.boolean().optional(),
+      confirm: z.string().optional().describe("Confirmation token from the preview call."),
     },
-    handler: (args) =>
-      foundry.run(
+    handler: async (args) => {
+      const found = await foundry.run(
         `
-        const { name, type = "Actor", deleteContents = false } = args;
+        const { name, type = "Actor" } = args;
         const f = game.folders.find(x => x.type === type && x.name === name);
         if (!f) return { error: "Folder not found." };
-        const info = { id: f.id, name: f.name, type };
-        await f.delete({ deleteSubfolders: deleteContents, deleteContents });
-        return { deleted: info, deleteContents };
+        return { id: f.id, name: f.name, type, contents: f.contents?.length ?? 0, subfolders: f.children?.length ?? 0, deleteContents: !!args.deleteContents };
         `,
         args
-      ),
+      );
+      if (found?.error) return found;
+      const gate = requireConfirm(args, "folder:" + found.id, found);
+      if (gate) return gate;
+      return await foundry.run(
+        `
+        const f = game.folders.get(args.id);
+        if (!f) return { error: "Folder no longer exists (id " + args.id + ")." };
+        const info = { id: f.id, name: f.name, type: f.type };
+        await f.delete({ deleteSubfolders: args.deleteContents, deleteContents: args.deleteContents });
+        return { deleted: info, deleteContents: !!args.deleteContents };
+        `,
+        { id: found.id, deleteContents: args.deleteContents }
+      );
+    },
   },
 ];
