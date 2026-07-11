@@ -48,23 +48,20 @@ const sessions = new Map();
 
 client.once("clientReady", async () => {
   console.log(`Logged in as ${client.user.tag}`);
-  const cmd = new SlashCommandBuilder()
-    .setName("session")
-    .setDescription("D&D session recorder")
-    .addSubcommand((s) => s.setName("start").setDescription("Start recording your current voice channel"))
-    .addSubcommand((s) => s.setName("stop").setDescription("Stop recording"))
-    .toJSON();
+  // Flat commands, NO subcommands (subcommands were the difference from the
+  // working probe, and the other session found removing them is what fixed it).
+  const startCmd = new SlashCommandBuilder().setName("session-start").setDescription("Start recording your current voice channel").toJSON();
+  const stopCmd = new SlashCommandBuilder().setName("session-stop").setDescription("Stop the recording").toJSON();
   const rest = new REST({ version: "10" }).setToken(token);
   for (const [, g] of client.guilds.cache)
-    await rest.put(Routes.applicationGuildCommands(client.user.id, g.id), { body: [cmd] });
-  console.log("Ready. Join a voice channel, then run /session start.");
+    await rest.put(Routes.applicationGuildCommands(client.user.id, g.id), { body: [startCmd, stopCmd] });
+  console.log("Ready. Join a voice channel, then run /session-start.");
 });
 
 client.on("interactionCreate", async (i) => {
-  if (!i.isChatInputCommand() || i.commandName !== "session") return;
-  const sub = i.options.getSubcommand();
+  if (!i.isChatInputCommand()) return;
 
-  if (sub === "stop") {
+  if (i.commandName === "session-stop") {
     const s = sessions.get(i.guild.id);
     if (!s) { i.reply({ content: "Not recording.", flags: 1 << 6 }).catch(() => {}); return; }
     i.reply({ content: `⏹️ Stopped. Files in \`${s.dir}\`.`, flags: 1 << 6 }).catch(() => {});
@@ -74,6 +71,8 @@ client.on("interactionCreate", async (i) => {
     console.log("Stopped. Saved to", s.dir);
     return;
   }
+
+  if (i.commandName !== "session-start") return;
 
   // start
   const ch = i.member?.voice?.channel;
