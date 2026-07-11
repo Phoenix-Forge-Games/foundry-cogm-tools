@@ -185,6 +185,67 @@ export const journalTools = [
   },
 
   {
+    name: "update_journal_page",
+    description:
+      "Edit an EXISTING journal page: overwrite its text ('replace', default) or add to the end ('append'), and/or rename the page or the entry. Find the entry by id or name, and the page by pageId or pageName (defaults to the only page if the entry has just one). Run get_journal first to see page ids. Omit content to only rename.",
+    schema: {
+      id: z.string().optional().describe("Journal entry id."),
+      name: z.string().optional().describe("Journal entry name (substring) if id unknown."),
+      pageId: z.string().optional().describe("Page id — preferred when the entry has multiple pages."),
+      pageName: z.string().optional().describe("Page name (substring) if pageId unknown."),
+      content: z.string().optional().describe("New page body (plain text or HTML). Omit to only rename."),
+      mode: z.enum(["replace", "append"]).optional().describe("'replace' overwrites the page (default); 'append' adds to the end."),
+      newPageName: z.string().optional().describe("Rename the page."),
+      newEntryName: z.string().optional().describe("Rename the journal entry."),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { id, name, pageId, pageName, content, mode = "replace", newPageName, newEntryName } = args;
+        let e = id ? game.journal.get(id) : null;
+        if (!e && name) {
+          const n = name.toLowerCase();
+          e = game.journal.find(x => x.name.toLowerCase() === n)
+            || game.journal.find(x => x.name.toLowerCase().includes(n));
+        }
+        if (!e) return { error: "Journal entry not found." };
+
+        let page = pageId ? e.pages.get(pageId) : null;
+        if (!page && pageName) {
+          const pn = pageName.toLowerCase();
+          page = e.pages.find(p => p.name.toLowerCase() === pn)
+            || e.pages.find(p => p.name.toLowerCase().includes(pn));
+        }
+        if (!page && e.pages.size === 1) page = e.pages.contents[0];
+        if (!page) return { error: e.pages.size + " pages in this entry; specify pageId or pageName." };
+        if (page.type !== "text") return { error: "Page '" + page.name + "' is type '" + page.type + "', not editable text." };
+
+        const update = {};
+        if (content !== undefined && content !== null) {
+          const looksHtml = /<[a-z][\\s\\S]*>/i.test(content);
+          const html = looksHtml
+            ? content
+            : content.split(/\\n{2,}/).map(p => "<p>" + p.replace(/\\n/g, "<br>") + "</p>").join("");
+          update["text.content"] = mode === "append" ? (page.text?.content || "") + html : html;
+        }
+        if (newPageName) update["name"] = newPageName;
+        if (Object.keys(update).length) await page.update(update);
+        if (newEntryName) await e.update({ name: newEntryName });
+
+        return {
+          journalId: e.id,
+          journal: e.name,
+          pageId: page.id,
+          page: page.name,
+          change: content != null ? mode : "rename-only",
+          bytes: (page.text?.content || "").length,
+        };
+        `,
+        args
+      ),
+  },
+
+  {
     name: "delete_journal",
     description: "Delete a journal entry by id (preferred) or exact name. DESTRUCTIVE. Refuses ambiguous name matches.",
     schema: { id: z.string().optional(), name: z.string().optional() },
