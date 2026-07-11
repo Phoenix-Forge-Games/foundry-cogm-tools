@@ -19,8 +19,12 @@ import {
 import prism from "prism-media";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import "dotenv/config";
 import { config } from "./config.js";
 import { transcribeSession } from "./transcribe.js";
+
+// Same as the working probe: read the token straight from the environment.
+const token = process.env.DISCORD_BOT_TOKEN;
 
 function wavBuffer(pcm, sampleRate, channels) {
   const bps = 2, blockAlign = channels * bps;
@@ -52,7 +56,7 @@ const sessionCommand = new SlashCommandBuilder()
 
 client.once("clientReady", async () => {
   console.log(`Logged in as ${client.user.tag}`);
-  const rest = new REST({ version: "10" }).setToken(config.discordToken);
+  const rest = new REST({ version: "10" }).setToken(token);
   for (const [, g] of client.guilds.cache)
     await rest.put(Routes.applicationGuildCommands(client.user.id, g.id), { body: [sessionCommand] });
   console.log("Recorder ready. Join a voice channel and run /session start.");
@@ -79,14 +83,15 @@ client.on("interactionCreate", async (i) => {
     if (sessions.get(guild.id)) { ack("Already recording. Use `/session stop` first."); return; }
     const ch = i.member?.voice?.channel;
     if (!ch) { ack("Join a voice channel first, then run `/session start`."); return; }
-    ack(`🔴 Connecting to **${ch.name}**…`);
+    ack(`🔴 Connecting to **${ch.name}**… recording will run until you \`/session stop\`.`);
     try {
       const dir = await startRecording(guild, ch);
-      console.log("Recording to", dir);
-      say("🔴 **Recording started.** Everyone here is on their own track. Use `/session stop` when done.");
+      // TEST: make NO Discord call while the connection is live — the probe never
+      // did, and it held. If this stops the drop, a post-connect API call is it.
+      console.log("Recording to", dir, "— holding (no post-connect Discord call).");
     } catch (e) {
       console.error(e);
-      say(`⚠️ Failed to start: ${e.message}`);
+      console.error("Failed to start:", e.message);
     }
     return;
   }
@@ -217,4 +222,4 @@ async function stopRecording(guild, say) {
   }
 }
 
-client.login(config.discordToken);
+client.login(token);
