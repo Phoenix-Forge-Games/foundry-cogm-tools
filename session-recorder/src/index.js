@@ -21,6 +21,8 @@ import prism from "prism-media";
 import { writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import "dotenv/config";
+import { config } from "./config.js";
+import { transcribeSession } from "./transcribe.js";
 
 const token = process.env.DISCORD_BOT_TOKEN;
 if (!token) { console.error("No DISCORD_BOT_TOKEN in .env"); process.exit(1); }
@@ -64,11 +66,46 @@ client.on("interactionCreate", async (i) => {
   if (i.commandName === "session-stop") {
     const s = sessions.get(i.guild.id);
     if (!s) { i.reply({ content: "Not recording.", flags: 1 << 6 }).catch(() => {}); return; }
-    i.reply({ content: `⏹️ Stopped. Files in \`${s.dir}\`.`, flags: 1 << 6 }).catch(() => {});
+    i.reply({ content: "⏹️ Stopping…", flags: 1 << 6 }).catch(() => {});
     sessions.delete(i.guild.id);
     clearInterval(s.iv);
     try { s.conn.destroy(); } catch {}
+    await new Promise((r) => setTimeout(r, 500)); // let final utterance writes flush
+
+    const byUser = new Map();
+    for (const u of s.utterances) {
+      if (!byUser.has(u.userId)) byUser.set(u.userId, { userId: u.userId, username: u.username, utterances: 0 });
+      byUser.get(u.userId).utterances++;
+    }
+    const durationMs = Date.now() - s.startTime;
+    const manifest = {
+      guildId: i.guild.id,
+      channel: s.channel.name,
+      startTime: new Date(s.startTime).toISOString(),
+      durationMs,
+      format: "wav/pcm",
+      audio: { sampleRate: 48000, channels: 2, bytesPerSample: 2 },
+      speakers: [...byUser.values()],
+      utterances: s.utterances.sort((a, b) => a.startOffsetMs - b.startOffsetMs),
+    };
+    await writeFile(path.join(s.dir, "manifest.json"), JSON.stringify(manifest, null, 2));
     console.log("Stopped. Saved to", s.dir);
+
+    const mins = Math.round(durationMs / 60000);
+    const summary = manifest.speakers.map((sp) => `• ${sp.username}: ${sp.utterances} utterance(s)`).join("\n") || "• (no speech captured)";
+    if (config.autoTranscribe && config.deepgramKey) {
+      i.followUp({ content: `⏹️ **Stopped** (~${mins}m).\n${summary}\n\n⏳ Transcribing…`, flags: 1 << 6 }).catch(() => {});
+      try {
+        const r = await transcribeSession(s.dir);
+        i.followUp({ content: `📝 **Transcribed** — ${r.lineCount} lines${config.keepAudio ? "" : " (audio deleted)"}.`, flags: 1 << 6 }).catch(() => {});
+        console.log("Transcribed:", r.transcriptPath);
+      } catch (e) {
+        console.error("transcribe failed:", e.message);
+        i.followUp({ content: `⚠️ Transcription failed: ${e.message}. Run \`npm run transcribe\` manually.`, flags: 1 << 6 }).catch(() => {});
+      }
+    } else {
+      i.followUp({ content: `⏹️ **Stopped** (~${mins}m).\n${summary}\nRun \`npm run transcribe\`.`, flags: 1 << 6 }).catch(() => {});
+    }
     return;
   }
 
@@ -120,7 +157,7 @@ client.on("interactionCreate", async (i) => {
 
   await mkdir(dir, { recursive: true });
   const capturing = new Set();
-  const session = { channel: ch, startTime, dir, conn, capturing };
+  const session = { channel: ch, startTime, dir, conn, capturing, utterances: [] };
 
   conn.receiver.speaking.on("start", (userId) => {
     try {
@@ -130,6 +167,7 @@ client.on("interactionCreate", async (i) => {
       const username = (member?.displayName || member?.user?.username || userId)
         .replace(/[^a-z0-9 _-]/gi, "").trim() || userId;
       const offset = Date.now() - startTime;
+      const file = `${username}-${userId}-${offset}.wav`;
       const opusStream = conn.receiver.subscribe(userId, { end: { behavior: EndBehaviorType.AfterSilence, duration: 800 } });
       const decoder = new prism.opus.Decoder({ rate: 48000, channels: 2, frameSize: 960 });
       const chunks = [];
@@ -140,8 +178,11 @@ client.on("interactionCreate", async (i) => {
         if (err) { console.log(`[rec] ${username} error: ${err.message}`); return; }
         const pcm = Buffer.concat(chunks);
         if (!pcm.length) return;
-        try { await writeFile(path.join(dir, `${username}-${userId}-${offset}.wav`), wavBuffer(pcm, 48000, 2)); console.log(`[rec] ${username} utterance (${pcm.length} bytes)`); }
-        catch (e) { console.log(`[rec] write error: ${e.message}`); }
+        try {
+          await writeFile(path.join(dir, file), wavBuffer(pcm, 48000, 2));
+          session.utterances.push({ userId, username, file, startOffsetMs: offset });
+          console.log(`[rec] ${username} utterance (${pcm.length} bytes)`);
+        } catch (e) { console.log(`[rec] write error: ${e.message}`); }
       };
       decoder.on("data", (c) => chunks.push(c));
       decoder.on("error", (e) => finish(e));
