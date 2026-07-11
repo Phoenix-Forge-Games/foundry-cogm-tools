@@ -92,7 +92,22 @@ client.on("interactionCreate", async (i) => {
     selfDeaf: false,
     selfMute: true,
   });
-  conn.on("stateChange", (o, n) => console.log(`[voice] ${o.status} -> ${n.status}`));
+  let hookedNet = null;
+  conn.on("stateChange", (o, n) => {
+    console.log(`[voice] ${o.status} -> ${n.status}`);
+    // Hook the underlying networking to surface the actual WS close code that
+    // triggers the ready->signalling reset (4006 session invalid, 4014 kicked,
+    // 4015 server crashed, 4009 session timeout, etc.).
+    const net = n.networking;
+    if (net && net !== hookedNet) {
+      hookedNet = net;
+      try {
+        net.on("stateChange", (a, b) => console.log(`[net] ${a?.code ?? "?"} -> ${b?.code ?? "?"}`));
+        net.on("error", (e) => console.error("[net] error:", e?.message));
+        net.on("close", (code) => console.error(`[net] *** WEBSOCKET CLOSED code=${code} ***`));
+      } catch (e) { console.error("[net] hook failed:", e.message); }
+    }
+  });
   conn.on("error", (e) => console.error("[voice error]", e.message));
 
   try {
