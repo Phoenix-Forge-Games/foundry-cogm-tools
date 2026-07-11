@@ -246,6 +246,35 @@ export const journalTools = [
   },
 
   {
+    name: "delete_journal_page",
+    description:
+      "Delete a single page from a journal entry. Find the entry by id/name and the page by pageId or pageName. DESTRUCTIVE. Refuses if it's the entry's only page (delete the whole entry with delete_journal instead).",
+    schema: {
+      id: z.string().optional(),
+      name: z.string().optional().describe("Entry name (substring) if id unknown."),
+      pageId: z.string().optional(),
+      pageName: z.string().optional().describe("Page name (substring) if pageId unknown."),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { id, name, pageId, pageName } = args;
+        let e = id ? game.journal.get(id) : null;
+        if (!e && name) { const n = name.toLowerCase(); e = game.journal.find(x => x.name.toLowerCase() === n) || game.journal.find(x => x.name.toLowerCase().includes(n)); }
+        if (!e) return { error: "Journal entry not found." };
+        let page = pageId ? e.pages.get(pageId) : null;
+        if (!page && pageName) { const pn = pageName.toLowerCase(); page = e.pages.find(p => p.name.toLowerCase() === pn) || e.pages.find(p => p.name.toLowerCase().includes(pn)); }
+        if (!page) return { error: "Page not found; specify pageId or pageName." };
+        if (e.pages.size <= 1) return { error: "That's the entry's only page — use delete_journal to remove the whole entry." };
+        const info = { pageId: page.id, page: page.name };
+        await e.deleteEmbeddedDocuments("JournalEntryPage", [page.id]);
+        return { journalId: e.id, journal: e.name, deleted: info };
+        `,
+        args
+      ),
+  },
+
+  {
     name: "delete_journal",
     description: "Delete a journal entry by id (preferred) or exact name. DESTRUCTIVE. Refuses ambiguous name matches.",
     schema: { id: z.string().optional(), name: z.string().optional() },

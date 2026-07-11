@@ -247,4 +247,51 @@ export const itemTools = [
       );
     },
   },
+
+  {
+    name: "update_item",
+    description:
+      "Update a world item's fields by id or name. `data` is a Foundry update object with dot-path keys, e.g. {\"name\":\"Frost Longsword\",\"system.level.value\":5,\"system.price.value\":{\"gp\":50},\"system.description.value\":\"<p>…</p>\",\"img\":\"assets/…\"}. Does NOT touch copies already on actors (use update_actor_item for those).",
+    schema: {
+      id: z.string().optional(),
+      name: z.string().optional().describe("World item name (substring) if id unknown."),
+      data: z.record(z.any()).describe("Foundry update object with dot-path keys."),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { id, name, data } = args;
+        let i = id ? game.items.get(id) : null;
+        if (!i && name) {
+          const n = name.toLowerCase();
+          i = game.items.find(x => x.name.toLowerCase() === n)
+            || game.items.find(x => x.name.toLowerCase().includes(n));
+        }
+        if (!i) return { error: "Item not found." };
+        await i.update(data || {});
+        return { id: i.id, name: i.name, type: i.type, updated: Object.keys(data || {}) };
+        `,
+        args
+      ),
+  },
+
+  {
+    name: "delete_item",
+    description:
+      "Delete a world item by id (preferred) or exact name. DESTRUCTIVE. Refuses ambiguous name matches. Does NOT affect copies already on actors.",
+    schema: { id: z.string().optional(), name: z.string().optional() },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { id, name } = args;
+        let i = id ? game.items.get(id) : null;
+        if (!i && name) { const m = game.items.filter(x => x.name === name); if (m.length > 1) return { error: "Multiple world items named '" + name + "'; use id." }; i = m[0]; }
+        if (!i) return { error: "Item not found." };
+        const info = { id: i.id, name: i.name, type: i.type };
+        await i.delete();
+        return { deleted: info };
+        `,
+        args
+      ),
+  },
 ];

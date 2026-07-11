@@ -86,4 +86,39 @@ export const combatTools = [
         args
       ),
   },
+
+  {
+    name: "create_combat",
+    description:
+      "Create a combat encounter on a scene (defaults to the active/viewed scene) and add combatants from tokens on it. actors: names/ids to add (matched against token & actor names); omit to add ALL tokens on the scene. rollInitiative:true rolls for everyone. Makes it the active encounter. (advance_combat 'start' then begins it; 'end' removes it.)",
+    schema: {
+      scene: z.string().optional().describe("Scene id/name; defaults to the active scene."),
+      actors: z.array(z.string()).optional().describe("Actor/token names or ids to add; omit for all tokens."),
+      rollInitiative: z.boolean().optional(),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { scene, actors, rollInitiative } = args;
+        let s = scene
+          ? (game.scenes.get(scene) || game.scenes.find(x => x.name.toLowerCase().includes(scene.toLowerCase())))
+          : (game.scenes.active || game.scenes.current);
+        if (!s) return { error: "No scene found (specify scene or activate one)." };
+        const combat = await Combat.create({ scene: s.id });
+        let toks = s.tokens.contents;
+        if (actors && actors.length) {
+          toks = toks.filter(t => actors.some(a => {
+            const al = a.toLowerCase();
+            return t.actorId === a || (t.name || "").toLowerCase().includes(al) || (t.actor?.name || "").toLowerCase().includes(al);
+          }));
+        }
+        const data = toks.map(t => ({ tokenId: t.id, sceneId: s.id, actorId: t.actorId, hidden: t.hidden }));
+        if (data.length) await combat.createEmbeddedDocuments("Combatant", data);
+        try { await combat.activate(); } catch {}
+        if (rollInitiative) { try { await combat.rollAll(); } catch {} }
+        return { combatId: combat.id, scene: s.name, combatants: combat.combatants.size, rolledInitiative: !!rollInitiative };
+        `,
+        args
+      ),
+  },
 ];

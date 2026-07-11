@@ -29,6 +29,27 @@ export const npcTools = [
   },
 
   {
+    name: "list_folders",
+    description:
+      "List folders (id, name, type, parent, item count) to discover names/hierarchy before create_folder / delete_folder. Optional type filter ('Actor','JournalEntry','Scene','Item',…) and name substring.",
+    schema: {
+      type: z.string().optional().describe("Document type filter."),
+      name: z.string().optional().describe("Name substring filter."),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { type, name } = args;
+        let fs = game.folders.contents;
+        if (type) fs = fs.filter(f => f.type === type);
+        if (name) { const n = name.toLowerCase(); fs = fs.filter(f => f.name.toLowerCase().includes(n)); }
+        return fs.map(f => ({ id: f.id, name: f.name, type: f.type, parent: f.folder?.name ?? null, contents: f.contents?.length ?? null }));
+        `,
+        args
+      ),
+  },
+
+  {
     name: "create_actor",
     description:
       "Create an actor from scratch. Provide name, type (npc default), optional img/tokenImg, folder name (created if missing), and PF2e system data + items. For mechanically-correct creatures, prefer clone_actor instead.",

@@ -193,4 +193,96 @@ export const sceneTools = [
         args
       ),
   },
+
+  {
+    name: "update_scene",
+    description:
+      "Update a scene's fields by id or name. `data` is a Foundry update object with dot-path keys, e.g. {\"name\":\"New Map\",\"background.src\":\"assets/…\",\"width\":2000,\"height\":1500,\"grid.size\":120}. Handy after generate_image produces a better map.",
+    schema: {
+      id: z.string().optional(),
+      name: z.string().optional().describe("Scene name (substring) if id unknown."),
+      data: z.record(z.any()).describe("Foundry update object with dot-path keys."),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { id, name, data } = args;
+        let s = id ? game.scenes.get(id) : null;
+        if (!s && name) { const n = name.toLowerCase(); s = game.scenes.find(x => x.name.toLowerCase() === n) || game.scenes.find(x => x.name.toLowerCase().includes(n)); }
+        if (!s) return { error: "Scene not found." };
+        await s.update(data || {});
+        return { id: s.id, name: s.name, updated: Object.keys(data || {}) };
+        `,
+        args
+      ),
+  },
+
+  {
+    name: "delete_scene",
+    description:
+      "Delete a scene by id (preferred) or exact name. DESTRUCTIVE. Refuses ambiguous name matches and refuses the currently active scene.",
+    schema: { id: z.string().optional(), name: z.string().optional() },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { id, name } = args;
+        let s = id ? game.scenes.get(id) : null;
+        if (!s && name) { const m = game.scenes.filter(x => x.name === name); if (m.length > 1) return { error: "Multiple scenes named '" + name + "'; use id." }; s = m[0]; }
+        if (!s) return { error: "Scene not found." };
+        if (s.active) return { error: "Refusing to delete the active scene; activate another first." };
+        const info = { id: s.id, name: s.name };
+        await s.delete();
+        return { deleted: info };
+        `,
+        args
+      ),
+  },
+
+  {
+    name: "delete_tokens",
+    description:
+      "Remove tokens from a scene — to undo a bad place_tokens run. Provide scene (id/name) and one of: tokenIds (array), actor (name/id — removes all its tokens), or all:true (clears every token).",
+    schema: {
+      scene: z.string(),
+      tokenIds: z.array(z.string()).optional(),
+      actor: z.string().optional(),
+      all: z.boolean().optional(),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { scene, tokenIds, actor, all } = args;
+        const s = game.scenes.get(scene) || game.scenes.find(x => x.name === scene) || game.scenes.find(x => x.name.toLowerCase().includes(scene.toLowerCase()));
+        if (!s) return { error: "Scene not found." };
+        let ids = [];
+        if (all) ids = s.tokens.map(t => t.id);
+        else if (tokenIds?.length) ids = tokenIds;
+        else if (actor) { const al = actor.toLowerCase(); ids = s.tokens.filter(t => t.actorId === actor || (t.name||"").toLowerCase().includes(al) || (t.actor?.name||"").toLowerCase().includes(al)).map(t => t.id); }
+        else return { error: "Specify tokenIds, actor, or all:true." };
+        if (!ids.length) return { scene: s.name, removed: 0 };
+        await s.deleteEmbeddedDocuments("Token", ids);
+        return { scene: s.name, removed: ids.length };
+        `,
+        args
+      ),
+  },
+
+  {
+    name: "clear_walls",
+    description:
+      "Remove ALL walls from a scene (id/name) so add_walls can be redone from scratch. DESTRUCTIVE for that scene's walls only.",
+    schema: { scene: z.string() },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { scene } = args;
+        const s = game.scenes.get(scene) || game.scenes.find(x => x.name === scene) || game.scenes.find(x => x.name.toLowerCase().includes(scene.toLowerCase()));
+        if (!s) return { error: "Scene not found." };
+        const ids = s.walls.map(w => w.id);
+        if (ids.length) await s.deleteEmbeddedDocuments("Wall", ids);
+        return { scene: s.name, wallsRemoved: ids.length };
+        `,
+        args
+      ),
+  },
 ];
