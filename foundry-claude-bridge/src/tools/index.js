@@ -13,6 +13,8 @@ import { imageTools } from "./images.js";
 import { cogmTools } from "./cogm.js";
 import { chatTools } from "./chat.js";
 import { macroTools } from "./macros.js";
+import { playlistTools } from "./playlists.js";
+import { rolltableTools } from "./rolltables.js";
 
 export const allTools = [
   ...worldTools,
@@ -30,4 +32,6 @@ export const allTools = [
   ...cogmTools,
   ...chatTools,
   ...macroTools,
+  ...playlistTools,
+  ...rolltableTools,
 ];
