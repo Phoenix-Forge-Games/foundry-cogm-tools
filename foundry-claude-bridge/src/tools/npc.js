@@ -9,21 +9,40 @@ export const npcTools = [
   {
     name: "create_folder",
     description:
-      "Create (or reuse) a folder for organizing documents. type e.g. 'Actor','JournalEntry','Scene','Item'. Optional parent folder name. Returns the folder id.",
+      "Create (or reuse) a folder, with REAL nesting. type e.g. 'Actor','JournalEntry','Scene','Item'. Nest by any of: parentId (a folder id — most reliable, from list_folders), parent (a single parent folder NAME), or a slash path in `name` (e.g. 'Part 3/Part 4/Area G' — each level is created/reused). Missing ancestors are auto-created. Returns the folder id and its full path so you can verify nesting without looking at the sidebar.",
     schema: {
-      name: z.string(),
+      name: z.string().describe("Folder name, or a slash path like 'Part 4/Area G' to nest."),
       type: z.string().optional().describe("Document type; default 'Actor'."),
-      parent: z.string().optional().describe("Parent folder name (optional)."),
+      parent: z.string().optional().describe("Single parent folder name (one level up)."),
+      parentId: z.string().optional().describe("Parent folder id — unambiguous; preferred for deep/ambiguous trees."),
     },
     handler: (args) =>
       foundry.run(
         `
-        const { name, type = "Actor", parent } = args;
-        let parentId = null;
-        if (parent) { const pf = game.folders.find(f => f.type === type && f.name === parent); parentId = pf?.id ?? null; }
-        let f = game.folders.find(x => x.type === type && x.name === name && (parent ? x.folder?.id === parentId : true));
-        if (!f) f = await Folder.create({ name, type, folder: parentId });
-        return { id: f.id, name: f.name, type };
+        const { name: rawName, type = "Actor", parent, parentId } = args;
+        const segs = String(rawName).split("/").map(s => s.trim()).filter(Boolean);
+        const finalName = segs.pop();
+        if (!finalName) return { error: "Empty folder name." };
+        const ancestors = [];
+        if (parent) ancestors.push(...String(parent).split("/").map(s => s.trim()).filter(Boolean));
+        ancestors.push(...segs); // any leading segments from a slashed name
+        let parentFolderId = null;
+        if (parentId) {
+          const pf = game.folders.get(parentId);
+          if (!pf) return { error: "parentId not found: " + parentId };
+          if (pf.type !== type) return { error: "parentId is a '" + pf.type + "' folder, not '" + type + "'." };
+          parentFolderId = pf.id;
+        }
+        const childOf = (nm, pid) => game.folders.find(f => f.type === type && f.name === nm && (f.folder?.id ?? null) === (pid ?? null));
+        for (const nm of ancestors) {
+          let f = childOf(nm, parentFolderId);
+          if (!f) f = await Folder.create({ name: nm, type, folder: parentFolderId });
+          parentFolderId = f.id;
+        }
+        let leaf = childOf(finalName, parentFolderId);
+        if (!leaf) leaf = await Folder.create({ name: finalName, type, folder: parentFolderId });
+        const pathOf = (f) => { const p = []; let c = f; while (c) { p.unshift(c.name); c = c.folder; } return p.join(" / "); };
+        return { id: leaf.id, name: leaf.name, type, parentId: parentFolderId, path: pathOf(leaf) };
         `,
         args
       ),
@@ -32,7 +51,7 @@ export const npcTools = [
   {
     name: "list_folders",
     description:
-      "List folders (id, name, type, parent, item count) to discover names/hierarchy before create_folder / delete_folder. Optional type filter ('Actor','JournalEntry','Scene','Item',…) and name substring.",
+      "List folders with their FULL path (id, name, type, path, parent, item count) to discover names/hierarchy before create_folder / move_to_folder / delete_folder. Optional type filter ('Actor','JournalEntry','Scene','Item',…) and name substring.",
     schema: {
       type: z.string().optional().describe("Document type filter."),
       name: z.string().optional().describe("Name substring filter."),
@@ -44,7 +63,65 @@ export const npcTools = [
         let fs = game.folders.contents;
         if (type) fs = fs.filter(f => f.type === type);
         if (name) { const n = name.toLowerCase(); fs = fs.filter(f => f.name.toLowerCase().includes(n)); }
-        return fs.map(f => ({ id: f.id, name: f.name, type: f.type, parent: f.folder?.name ?? null, contents: f.contents?.length ?? null }));
+        const pathOf = (f) => { const p = []; let c = f; while (c) { p.unshift(c.name); c = c.folder; } return p.join(" / "); };
+        return fs.map(f => ({ id: f.id, name: f.name, type: f.type, path: pathOf(f), parent: f.folder?.name ?? null, contents: f.contents?.length ?? null }));
+        `,
+        args
+      ),
+  },
+
+  {
+    name: "move_to_folder",
+    description:
+      "Move a document (or a folder) into a folder — for organizing, non-destructive. documentType: Actor|Item|JournalEntry|Scene|Folder. Identify it by id or name (must be unambiguous). Destination: folderId (preferred) or folder (name), or toRoot:true for the top level. Moving a Folder RE-PARENTS it (nest one folder under another). Returns the new full path.",
+    schema: {
+      documentType: z.enum(["Actor", "Item", "JournalEntry", "Scene", "Folder"]),
+      id: z.string().optional(),
+      name: z.string().optional().describe("Name (substring) if id unknown; must be unambiguous."),
+      folderId: z.string().optional().describe("Destination folder id (preferred)."),
+      folder: z.string().optional().describe("Destination folder name (must be unambiguous for the type)."),
+      toRoot: z.boolean().optional().describe("Move to the top level (no folder)."),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { documentType, id, name, folderId, folder, toRoot } = args;
+        const cols = { Actor: game.actors, Item: game.items, JournalEntry: game.journal, Scene: game.scenes, Folder: game.folders };
+        const col = cols[documentType];
+        if (!col) return { error: "Unsupported documentType: " + documentType };
+        let doc = id ? col.get(id) : null;
+        if (!doc && name) {
+          const n = name.toLowerCase();
+          let m = col.filter(x => x.name.toLowerCase() === n);
+          if (!m.length) m = col.filter(x => x.name.toLowerCase().includes(n));
+          if (m.length > 1) return { error: m.length + " '" + name + "' matches for " + documentType + "; use id." };
+          doc = m[0];
+        }
+        if (!doc) return { error: documentType + " not found." };
+        // Destination folder must match the moved thing's document-type.
+        const destType = documentType === "Folder" ? doc.type : documentType;
+        let target = null;
+        if (!toRoot) {
+          if (folderId) { target = game.folders.get(folderId); if (!target) return { error: "folderId not found: " + folderId }; }
+          else if (folder) {
+            const fn = folder.toLowerCase();
+            let fm = game.folders.filter(f => f.type === destType && f.name.toLowerCase() === fn);
+            if (!fm.length) fm = game.folders.filter(f => f.type === destType && f.name.toLowerCase().includes(fn));
+            if (fm.length > 1) return { error: fm.length + " '" + folder + "' folders of type " + destType + "; use folderId." };
+            target = fm[0];
+          } else return { error: "Specify folderId, folder, or toRoot:true." };
+          if (!target) return { error: "Destination folder not found (type " + destType + ")." };
+          if (target.type !== destType) return { error: "Destination is a '" + target.type + "' folder, but this is a " + destType + "." };
+        }
+        // Cycle guard: a folder can't move into itself or a descendant.
+        if (documentType === "Folder" && target) {
+          let c = target;
+          while (c) { if (c.id === doc.id) return { error: "Cannot move a folder into itself or its own descendant." }; c = c.folder; }
+        }
+        await doc.update({ folder: toRoot ? null : target.id });
+        const pathOf = (f) => { const p = []; let c = f; while (c) { p.unshift(c.name); c = c.folder; } return p.join(" / "); };
+        const location = documentType === "Folder" ? pathOf(doc) : (toRoot ? "(root)" : pathOf(target));
+        return { moved: doc.name, documentType, location, folderId: toRoot ? null : target.id };
         `,
         args
       ),
