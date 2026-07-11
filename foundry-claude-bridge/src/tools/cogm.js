@@ -57,7 +57,8 @@ export const cogmTools = [
     handler: async (args) => {
       const dir = config.cogm.recordingsPath;
       let entries = [];
-      try { entries = await readdir(dir); } catch (e) { return { error: `Cannot read ${dir}: ${e.message}` }; }
+      // No recordings dir yet (fresh setup / nothing recorded) => no sessions.
+      try { entries = await readdir(dir); } catch { return []; }
       const sessions = [];
       for (const name of entries) {
         if (!name.startsWith("session-")) continue;
@@ -85,7 +86,7 @@ export const cogmTools = [
       const q = args.query.toLowerCase();
       const limit = args.limit || 50;
       let entries = [];
-      try { entries = await readdir(dir); } catch (e) { return { error: `Cannot read ${dir}: ${e.message}` }; }
+      try { entries = await readdir(dir); } catch { return { query: args.query, matchCount: 0, matches: [] }; }
       const sessions = entries.filter((n) => n.startsWith("session-")).sort(); // ISO names => chronological
       const matches = [];
       for (const name of sessions) {
