@@ -11,6 +11,7 @@ import { assetTools } from "./assets.js";
 import { npcTools } from "./npc.js";
 import { imageTools } from "./images.js";
 import { cogmTools } from "./cogm.js";
+import { chatTools } from "./chat.js";
 
 export const allTools = [
   ...worldTools,
@@ -26,4 +27,5 @@ export const allTools = [
   ...npcTools,
   ...imageTools,
   ...cogmTools,
+  ...chatTools,
 ];
