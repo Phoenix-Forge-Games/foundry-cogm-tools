@@ -23,6 +23,15 @@ export const config = {
     port: parseInt(process.env.BRIDGE_PORT || "31414", 10),
     host: process.env.BRIDGE_HOST || "0.0.0.0",
     apiKey: required("BRIDGE_API_KEY"),
+    // Per-player API keys. JSON array of { "key", "userId" (Foundry user id),
+    // "name", "write"?:true }. Each player key is scoped to that Foundry user's
+    // permissions. GM key above is unrestricted.
+    playerKeys: (() => {
+      try { return JSON.parse(process.env.BRIDGE_PLAYER_KEYS || "[]"); }
+      catch { return []; }
+    })(),
+    // Append-only audit log of player actions via the bridge.
+    auditLog: process.env.AUDIT_LOG || "C:\\FoundryVTT\\co-gm\\player-audit.log",
   },
   runtime: {
     headful: String(process.env.HEADFUL).toLowerCase() === "true",

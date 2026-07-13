@@ -26,4 +26,17 @@ export const worldTools = [
         };
       `),
   },
+
+  {
+    name: "list_users",
+    description:
+      "List Foundry users (id, name, role, active, isGM). Use a user's id to bind a player API key to that user for permission-scoped access.",
+    schema: {},
+    handler: () =>
+      foundry.run(`
+        return game.users.contents.map(u => ({
+          id: u.id, name: u.name, role: u.role, isGM: u.isGM, active: u.active,
+        }));
+      `),
+  },
 ];
