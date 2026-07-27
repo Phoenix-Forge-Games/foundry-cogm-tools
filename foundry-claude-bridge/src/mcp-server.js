@@ -78,7 +78,7 @@ function buildMcpServer(principal) {
 
 export function startHttpServer() {
   const app = express();
-  app.use(express.json({ limit: "4mb" }));
+  app.use(express.json({ limit: "64mb" })); // large enough for base64 asset uploads (see upload_asset)
 
   // Resolve the API key to a principal (gm | player). Reject unknown keys.
   const auth = (req, res, next) => {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readdir, stat, unlink } from "node:fs/promises";
+import { readdir, stat, unlink, writeFile, appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
 import { requireConfirm } from "../confirm.js";
@@ -97,6 +97,44 @@ export const fileTools = [
       if (gate) return gate;
       await unlink(target);
       return { deleted: args.path };
+    },
+  },
+
+  {
+    name: "upload_asset",
+    description:
+      "Upload a file (audio, image, any binary) INTO Foundry's Data directory so it can be referenced by playlists, tiles, journals, scenes, etc. GM-only. Pass the bytes as base64 in `dataBase64`; returns the Data-relative path (e.g. 'music/song.mp3') to use as a src. For files larger than the request-size limit, upload IN ORDER in pieces: first chunk with append:false, each later chunk with append:true, and final:true on the last chunk. `filename` is reduced to a basename; `folder` is sandboxed to the Data root and created if missing.",
+    schema: {
+      folder: z
+        .string()
+        .optional()
+        .describe("Destination subfolder under the Data root, e.g. 'music' or 'Assets/audio'. Default 'uploads'. Created if missing."),
+      filename: z.string().describe("Target filename (basename only), e.g. 'my-song.mp3'."),
+      dataBase64: z.string().describe("Base64-encoded file bytes — this chunk, or the whole file."),
+      append: z
+        .boolean()
+        .optional()
+        .describe("false/omitted = create or overwrite (use for the first/only chunk); true = append this chunk to the existing file."),
+      final: z.boolean().optional().describe("Set true on the last (or only) chunk to get the final total size back. Default true."),
+    },
+    handler: async (args) => {
+      const { folder = "uploads", filename, dataBase64, append = false, final = true } = args;
+      if (!filename) return { error: "filename is required." };
+      if (typeof dataBase64 !== "string" || !dataBase64.length) return { error: "dataBase64 (base64 file bytes) is required." };
+      const safeName = path.basename(filename);
+      if (!safeName || safeName === "." || safeName === "..") return { error: "Invalid filename." };
+      const destDir = resolveSafe(folder || "uploads");
+      const dest = path.join(destDir, safeName);
+      if (dest !== destDir && !dest.startsWith(destDir + path.sep)) return { error: "Destination escapes the target folder." };
+      let buf;
+      try { buf = Buffer.from(dataBase64, "base64"); } catch { return { error: "dataBase64 is not valid base64." }; }
+      await mkdir(destDir, { recursive: true });
+      if (append) await appendFile(dest, buf); else await writeFile(dest, buf);
+      const relFolder = String(folder || "uploads").replace(/\\/g, "/").replace(/\/+$/, "");
+      const rel = (relFolder ? relFolder + "/" : "") + safeName;
+      const out = { path: rel, chunkBytes: buf.length, append: !!append };
+      if (final) { try { out.totalBytes = (await stat(dest)).size; } catch {} }
+      return out;
     },
   },
 ];
