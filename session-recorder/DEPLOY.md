@@ -40,8 +40,8 @@ session, unzip on `.91`.
    ```
    Expect: dependency report → `Logged in as Pathfinder Scribe#...` → `Recorder ready.`
 
-4. **Test**: from Discord, join the game voice channel, run `/session start`, talk,
-   then `/session stop`. Recordings land in `session-recorder/recordings/`.
+4. **Test**: from Discord, join the game voice channel, run `/session-start`, talk,
+   then `/session-stop`. Recordings land in `session-recorder/recordings/`.
 
 ## Notes
 
