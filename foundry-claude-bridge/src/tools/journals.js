@@ -154,17 +154,19 @@ export const journalTools = [
   {
     name: "append_journal_page",
     description:
-      "Add a new text page to an existing journal entry (by id or name). Good for adding a session to a running log.",
+      "Add a new page to an existing journal entry (by id or name). Text page by default (content = plain text or HTML). For an IMAGE page, pass `img` (a path/URL under Foundry Data) and optional `caption` instead of content. To move an existing non-text page between entries, use copy_journal_page.",
     schema: {
       id: z.string().optional(),
       name: z.string().optional().describe("Entry name if id unknown."),
       pageName: z.string().describe("Title of the new page."),
-      content: z.string().describe("Page body (plain text or HTML)."),
+      content: z.string().optional().describe("Text/HTML body (for a text page). Omit when adding an image page."),
+      img: z.string().optional().describe("Image path/URL for an IMAGE page (e.g. 'assets/handouts/map.webp'). If set, an image page is created instead of text."),
+      caption: z.string().optional().describe("Optional caption for the image page."),
     },
     handler: (args) =>
       foundry.run(
         `
-        const { id, name, pageName, content } = args;
+        const { id, name, pageName, content, img, caption } = args;
         let e = id ? game.journal.get(id) : null;
         if (!e && name) {
           const n = name.toLowerCase();
@@ -172,14 +174,20 @@ export const journalTools = [
             || game.journal.find(x => x.name.toLowerCase().includes(n));
         }
         if (!e) return { error: "Journal entry not found." };
-        const looksHtml = /<[a-z][\\s\\S]*>/i.test(content);
-        const html = looksHtml
-          ? content
-          : content.split(/\\n{2,}/).map(p => "<p>" + p.replace(/\\n/g, "<br>") + "</p>").join("");
-        const [page] = await e.createEmbeddedDocuments("JournalEntryPage", [
-          { name: pageName, type: "text", text: { content: html } },
-        ]);
-        return { journalId: e.id, pageId: page.id, pageName: page.name };
+        let pageData;
+        if (img) {
+          pageData = { name: pageName, type: "image", src: img };
+          if (caption) pageData.image = { caption };
+        } else {
+          if (content == null) return { error: "Provide content (text page) or img (image page)." };
+          const looksHtml = /<[a-z][\\s\\S]*>/i.test(content);
+          const html = looksHtml
+            ? content
+            : content.split(/\\n{2,}/).map(p => "<p>" + p.replace(/\\n/g, "<br>") + "</p>").join("");
+          pageData = { name: pageName, type: "text", text: { content: html } };
+        }
+        const [page] = await e.createEmbeddedDocuments("JournalEntryPage", [pageData]);
+        return { journalId: e.id, pageId: page.id, pageName: page.name, type: page.type };
         `,
         args
       ),
@@ -324,5 +332,44 @@ export const journalTools = [
         { id: found.id }
       );
     },
+  },
+
+  {
+    name: "copy_journal_page",
+    description:
+      "Copy a page of ANY type (text, image, video, PDF, …) from one journal entry to another — the reliable way to move or merge pages, since append/update only handle text. Source entry by sourceId/sourceName, page by pageId or pageName (defaults to the only page if the source has just one); destination entry by destId/destName. Optionally rename with newPageName. This COPIES (source is untouched) — delete the source page separately with delete_journal_page for a true move.",
+    schema: {
+      sourceId: z.string().optional(),
+      sourceName: z.string().optional().describe("Source entry name (substring) if sourceId unknown."),
+      pageId: z.string().optional(),
+      pageName: z.string().optional().describe("Source page name (substring) if pageId unknown."),
+      destId: z.string().optional(),
+      destName: z.string().optional().describe("Destination entry name (substring) if destId unknown."),
+      newPageName: z.string().optional().describe("Rename the copied page."),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { sourceId, sourceName, pageId, pageName, destId, destName, newPageName } = args;
+        let src = sourceId ? game.journal.get(sourceId) : null;
+        if (!src && sourceName) { const n = sourceName.toLowerCase(); src = game.journal.find(x => x.name.toLowerCase() === n) || game.journal.find(x => x.name.toLowerCase().includes(n)); }
+        if (!src) return { error: "Source journal entry not found." };
+        let page = pageId ? src.pages.get(pageId) : null;
+        if (!page && pageName) { const pn = pageName.toLowerCase(); page = src.pages.find(p => p.name.toLowerCase() === pn) || src.pages.find(p => p.name.toLowerCase().includes(pn)); }
+        if (!page && src.pages.size === 1) page = src.pages.contents[0];
+        if (!page) return { error: src.pages.size + " pages in source; specify pageId or pageName." };
+        let dest = destId ? game.journal.get(destId) : null;
+        if (!dest && destName) { const n = destName.toLowerCase(); dest = game.journal.find(x => x.name.toLowerCase() === n) || game.journal.find(x => x.name.toLowerCase().includes(n)); }
+        if (!dest) return { error: "Destination journal entry not found." };
+        if (dest.id === src.id) return { error: "Source and destination are the same entry." };
+        const data = page.toObject();
+        delete data._id;
+        delete data.sort;
+        if (newPageName) data.name = newPageName;
+        const [copied] = await dest.createEmbeddedDocuments("JournalEntryPage", [data]);
+        return { from: src.name, fromPage: page.name, to: dest.name, pageId: copied.id, page: copied.name, type: copied.type };
+        `,
+        args
+      ),
   },
 ];

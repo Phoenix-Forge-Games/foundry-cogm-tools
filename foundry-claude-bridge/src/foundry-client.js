@@ -7,6 +7,14 @@ import { log } from "./log.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROFILE_DIR = path.resolve(__dirname, "..", ".foundry-profile");
 
+// Bound how long a single interaction with the live Foundry page may take.
+// Without this, an unresponsive Foundry/host (e.g. the box pegged by the
+// separate recorder's post-session transcription burst) makes every tool call
+// hang until the MCP client's own multi-minute timeout. A bounded reject lets
+// callers fail fast and tell "busy" apart from "server down".
+const CALL_TIMEOUT_MS = Number(process.env.FOUNDRY_CALL_TIMEOUT_MS) || 45000;
+const READY_CHECK_TIMEOUT_MS = Number(process.env.FOUNDRY_READY_TIMEOUT_MS) || 10000;
+
 /**
  * Manages a single persistent, headless Foundry client session and exposes a
  * channel to run code against the live `game` object in the page context.
@@ -167,7 +175,15 @@ export class FoundryClient {
   }
 
   async ensureReady() {
-    if (this.ready && this.browser && (await this._isInGame())) return;
+    if (this.ready && this.browser) {
+      let inGame = false;
+      try {
+        inGame = await this._withTimeout(this._isInGame(), READY_CHECK_TIMEOUT_MS, "Foundry readiness check");
+      } catch {
+        inGame = false; // hung/failed check => fall through and reconnect
+      }
+      if (inGame) return;
+    }
     log.warn("Client not ready — reconnecting…");
     this.ready = false;
     try {
@@ -183,16 +199,37 @@ export class FoundryClient {
    * available. `args` is passed as the first argument and must be JSON-safe.
    * The return value must be JSON-serializable.
    */
+  /** Reject if `promise` doesn't settle within `ms`, so a hung page can't stall a call indefinitely. */
+  _withTimeout(promise, ms, label) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `${label} timed out after ${ms}ms — Foundry/host unresponsive (the box may be busy, e.g. transcribing a just-finished session). Try again shortly.`
+            )
+          ),
+        ms
+      );
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  }
+
   async run(fnBody, args = {}) {
     await this.ensureReady();
     try {
-      return await this.page.evaluate(
-        async (body, a) => {
-          const fn = new Function("args", `return (async () => { ${body} })();`);
-          return await fn(a);
-        },
-        fnBody,
-        args
+      return await this._withTimeout(
+        this.page.evaluate(
+          async (body, a) => {
+            const fn = new Function("args", `return (async () => { ${body} })();`);
+            return await fn(a);
+          },
+          fnBody,
+          args
+        ),
+        CALL_TIMEOUT_MS,
+        "Foundry page call"
       );
     } catch (err) {
       throw new Error(`Foundry call failed: ${err.message}`);
