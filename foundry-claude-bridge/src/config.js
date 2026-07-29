@@ -30,8 +30,9 @@ export const config = {
       try { return JSON.parse(process.env.BRIDGE_PLAYER_KEYS || "[]"); }
       catch { return []; }
     })(),
-    // Append-only audit log of player actions via the bridge.
-    auditLog: process.env.AUDIT_LOG || "C:\\FoundryVTT\\co-gm\\player-audit.log",
+    // Append-only audit log of player actions, namespaced per campaign under
+    // this root (<auditRoot>/<worldId>/player-audit.log). See src/campaign.js.
+    auditRoot: process.env.AUDIT_ROOT || "C:\\FoundryVTT\\co-gm\\audit",
   },
   runtime: {
     headful: String(process.env.HEADFUL).toLowerCase() === "true",
@@ -39,10 +40,13 @@ export const config = {
   },
   // OpenAI key for gpt-image-1 image generation (optional feature).
   openaiKey: process.env.OPENAI_API_KEY || "",
-  // Co-GM: the living campaign worldstate file, and where the session-recorder
-  // writes its transcripts (both on this machine).
+  // Co-GM: living worldstate + session transcripts, namespaced PER CAMPAIGN by
+  // the connected world's id under these roots (see src/campaign.js).
   cogm: {
-    worldstatePath: process.env.WORLDSTATE_PATH || "C:\\FoundryVTT\\co-gm\\Worldstate.md",
-    recordingsPath: process.env.RECORDINGS_PATH || "C:\\FoundryVTT\\Addons\\Session Recorder\\recordings",
+    worldstateRoot: process.env.WORLDSTATE_ROOT || "C:\\FoundryVTT\\co-gm\\worldstate",
+    recordingsRoot: process.env.RECORDINGS_ROOT || process.env.RECORDINGS_PATH || "C:\\FoundryVTT\\co-gm\\recordings",
+    // Legacy single-file path (pre-multi-campaign). If set and present, used as
+    // a READ fallback when a world has no per-campaign Worldstate.md yet.
+    legacyWorldstatePath: process.env.WORLDSTATE_PATH || "",
   },
 };

@@ -1,5 +1,6 @@
-import { appendFile } from "node:fs/promises";
-import { config } from "./config.js";
+import { appendFile, mkdir } from "node:fs/promises";
+import path from "node:path";
+import { auditLogFile } from "./campaign.js";
 import { log } from "./log.js";
 
 // Player actions performed via the bridge that the GM hasn't been shown yet.
@@ -15,9 +16,11 @@ export function recordPlayerAction(entry) {
     `${e.target ? " -> " + e.target : ""}` +
     `${e.summary ? " :: " + e.summary : ""}` +
     `${e.reason ? " (" + e.reason + ")" : ""}`;
-  appendFile(config.bridge.auditLog, line + "\n").catch((err) =>
-    log.warn("audit log write failed:", err.message)
-  );
+  // Append to the per-campaign audit log (created on demand).
+  const file = auditLogFile();
+  mkdir(path.dirname(file), { recursive: true })
+    .then(() => appendFile(file, line + "\n"))
+    .catch((err) => log.warn("audit log write failed:", err.message));
 }
 
 export function drainPendingForGm() {

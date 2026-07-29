@@ -25,6 +25,9 @@ export class FoundryClient {
     this.page = null;
     this.ready = false;
     this._connecting = null;
+    // Cached info about the connected world (for per-campaign data scoping).
+    // Kept across transient disconnects; refreshed on each (re)connect.
+    this.world = null;
   }
 
   async connect() {
@@ -159,12 +162,14 @@ export class FoundryClient {
   async _verifyWorld() {
     const { worldTitle } = config.foundry;
     const info = await this.page.evaluate(() => ({
+      worldId: game.world?.id,
       world: game.world?.title ?? game.world?.id,
       system: game.system?.id,
       systemVersion: game.system?.version,
       user: game.user?.name,
       isGM: game.user?.isGM,
     }));
+    this.world = { id: info.worldId || null, title: info.world || null, systemId: info.system || null };
     log.info("Connected world:", info);
     if (!info.isGM) {
       log.warn(`Bot user "${info.user}" is NOT a Gamemaster — writes may be blocked.`);

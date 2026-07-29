@@ -1,0 +1,44 @@
+import path from "node:path";
+import { existsSync } from "node:fs";
+import { config } from "./config.js";
+import { foundry } from "./foundry-client.js";
+
+/**
+ * Per-campaign data scoping. Worldstate, transcripts, and the audit log are
+ * namespaced by the connected Foundry world's id, so a single server hosting
+ * several campaigns keeps their data separate automatically. Falls back to
+ * "default" (and legacy single-file paths) when the world id isn't known yet.
+ */
+export function worldId() {
+  return (foundry.world && foundry.world.id) || "default";
+}
+
+// --- Worldstate ---
+export function worldstateFile() {
+  return path.join(config.cogm.worldstateRoot, worldId(), "Worldstate.md");
+}
+/** Where to READ from: the per-world file if it exists, else a legacy single file. */
+export function worldstateReadFile() {
+  const perWorld = worldstateFile();
+  if (existsSync(perWorld)) return perWorld;
+  const legacy = config.cogm.legacyWorldstatePath;
+  if (legacy && existsSync(legacy)) return legacy;
+  return perWorld;
+}
+
+// --- Recordings / transcripts ---
+export function recordingsDir() {
+  return path.join(config.cogm.recordingsRoot, worldId());
+}
+/** Dirs to search for sessions: per-world first, then the legacy flat root. */
+export function recordingsSearchDirs() {
+  const dirs = [recordingsDir()];
+  const flat = config.cogm.recordingsRoot;
+  if (flat && existsSync(flat)) dirs.push(flat); // legacy flat layout (pre-multi-campaign)
+  return [...new Set(dirs)];
+}
+
+// --- Audit log ---
+export function auditLogFile() {
+  return path.join(config.bridge.auditRoot, worldId(), "player-audit.log");
+}

@@ -15,12 +15,21 @@ const ROOT = path.resolve(__dirname, "..");
 const RECORDINGS = path.resolve(config.recordingsDir);
 
 function newestSession() {
-  const dirs = readdirSync(RECORDINGS)
-    .filter((d) => d.startsWith("session-"))
-    .map((d) => ({ d, t: statSync(path.join(RECORDINGS, d)).mtimeMs }))
-    .sort((a, b) => b.t - a.t);
-  if (!dirs.length) throw new Error(`No session-* folders in ${RECORDINGS}`);
-  return path.join(RECORDINGS, dirs[0].d);
+  // Sessions may live directly under RECORDINGS (legacy) or one level deep in a
+  // per-world (campaign) subfolder. Search both.
+  const candidates = [];
+  const consider = (full) => { try { candidates.push({ full, t: statSync(full).mtimeMs }); } catch {} };
+  let top; try { top = readdirSync(RECORDINGS, { withFileTypes: true }); } catch { top = []; }
+  for (const e of top) {
+    if (!e.isDirectory()) continue;
+    const full = path.join(RECORDINGS, e.name);
+    if (e.name.startsWith("session-")) { consider(full); continue; }
+    let sub; try { sub = readdirSync(full, { withFileTypes: true }); } catch { sub = []; }
+    for (const e2 of sub) if (e2.isDirectory() && e2.name.startsWith("session-")) consider(path.join(full, e2.name));
+  }
+  candidates.sort((a, b) => b.t - a.t);
+  if (!candidates.length) throw new Error(`No session-* folders under ${RECORDINGS}`);
+  return candidates[0].full;
 }
 
 function loadKeyterms() {

@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { config } from "./config.js";
 import { log } from "./log.js";
 import { allTools } from "./tools/index.js";
+import { foundry } from "./foundry-client.js";
 import { resolvePrincipal, authorize, filterResult } from "./access.js";
 import { recordPlayerAction, drainPendingForGm, renderAlertsForGm } from "./audit.js";
 
@@ -96,6 +97,12 @@ export function startHttpServer() {
   const transports = new Map();
 
   app.get("/health", (req, res) => res.json({ ok: true }));
+
+  // Lightweight connected-world info for non-MCP clients (e.g. the session
+  // recorder) to learn the current campaign's world id. Auth-gated like /mcp.
+  app.get("/world", auth, (req, res) =>
+    res.json(foundry.world || { id: null, title: null, systemId: null })
+  );
 
   app.post("/mcp", auth, async (req, res) => {
     const sessionId = req.headers["mcp-session-id"];

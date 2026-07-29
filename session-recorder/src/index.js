@@ -28,6 +28,26 @@ const token = process.env.DISCORD_BOT_TOKEN;
 if (!token) { console.error("No DISCORD_BOT_TOKEN in .env"); process.exit(1); }
 const RECORDINGS = process.env.RECORDINGS_DIR || "recordings";
 
+// Ask the bridge which Foundry world (campaign) is loaded, so recordings are
+// filed per-campaign — matching the bridge's per-world transcript scoping.
+const BRIDGE_BASE = (config.bridge?.url || "").replace(/\/mcp\/?$/, "");
+async function fetchWorldId() {
+  if (!BRIDGE_BASE) return "unknown-world";
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const res = await fetch(BRIDGE_BASE + "/world", {
+      headers: config.bridge?.apiKey ? { Authorization: "Bearer " + config.bridge.apiKey } : {},
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return "unknown-world";
+    const j = await res.json();
+    const id = (j && j.id) ? String(j.id).replace(/[^A-Za-z0-9._-]/g, "") : "";
+    return id || "unknown-world";
+  } catch { return "unknown-world"; }
+}
+
 function wavBuffer(pcm, sampleRate, channels) {
   const bps = 2, blockAlign = channels * bps;
   const h = Buffer.alloc(44);
@@ -119,7 +139,8 @@ client.on("interactionCreate", async (i) => {
 
   const startTime = Date.now();
   const stamp = new Date(startTime).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const dir = path.resolve(RECORDINGS, `session-${stamp}`);
+  const world = await fetchWorldId();
+  const dir = path.resolve(RECORDINGS, world, `session-${stamp}`);
 
   const conn = joinVoiceChannel({
     channelId: ch.id,
