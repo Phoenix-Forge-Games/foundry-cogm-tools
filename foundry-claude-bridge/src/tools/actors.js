@@ -1,24 +1,25 @@
 import { z } from "zod";
 import { foundry } from "../foundry-client.js";
+import { SYS_HELPERS } from "../systems/adapter.js";
 
 /**
- * Actor tools. PF2e-aware but defensive about data paths so they degrade
- * gracefully if a value is missing.
+ * Actor tools. System-aware (pf2e / dnd5e via ../systems/adapter.js) and
+ * defensive about data paths so they degrade gracefully on other systems.
  */
 export const actorTools = [
   {
     name: "list_actors",
     description:
-      "List actors in the world. Optionally filter by type (character, npc, hazard, familiar, loot, vehicle, party) and/or a name substring. Returns compact summaries.",
+      "List actors in the world. Optionally filter by type (system-dependent, e.g. 'character' or 'npc') and/or a name substring. Returns compact summaries (level/CR, HP, AC adapt to the world's game system).",
     schema: {
       type: z.string().optional().describe("Actor type filter, e.g. 'character' or 'npc'."),
       name: z.string().optional().describe("Case-insensitive substring match on actor name."),
-      folder: z.string().optional().describe("Filter by folder path substring, e.g. 'Party' or 'NPCs/Torch'."),
+      folder: z.string().optional().describe("Filter by folder path substring, e.g. 'Party' or 'NPCs/Town'."),
       limit: z.number().int().positive().max(400).optional().describe("Max results (default 50)."),
     },
     handler: (args) =>
       foundry.run(
-        `
+        SYS_HELPERS + `
         const { type, name, folder, limit = 50 } = args;
         const folderPath = (f) => {
           if (!f) return null;
@@ -37,18 +38,19 @@ export const actorTools = [
           const f = folder.toLowerCase();
           actors = actors.filter(a => (folderPath(a.folder) || "").toLowerCase().includes(f));
         }
-        return actors.slice(0, limit).map(a => ({
-          id: a.id,
-          name: a.name,
-          type: a.type,
-          folder: folderPath(a.folder),
-          level: a.system?.details?.level?.value ?? null,
-          hp: a.system?.attributes?.hp
-            ? { value: a.system.attributes.hp.value, max: a.system.attributes.hp.max }
-            : null,
-          ac: a.system?.attributes?.ac?.value ?? null,
-          hasPlayerOwner: a.hasPlayerOwner,
-        }));
+        return actors.slice(0, limit).map(a => {
+          const sm = sysActorSummary(a);
+          return {
+            id: a.id,
+            name: a.name,
+            type: a.type,
+            folder: folderPath(a.folder),
+            level: sm.level,
+            hp: sm.hp,
+            ac: sm.ac,
+            hasPlayerOwner: a.hasPlayerOwner,
+          };
+        });
         `,
         args
       ),
@@ -57,14 +59,14 @@ export const actorTools = [
   {
     name: "get_actor",
     description:
-      "Get detailed data for one actor by id or exact/substring name. Includes abilities, saves, skills, key defenses, and an item list. Use list_actors first if unsure of the id.",
+      "Get detailed data for one actor by id or exact/substring name. Includes abilities, saves, skills, key defenses, and an item list — read in the shape of the world's game system (pf2e/dnd5e). Use list_actors first if unsure of the id.",
     schema: {
       id: z.string().optional().describe("Actor id (preferred, unambiguous)."),
       name: z.string().optional().describe("Name if id unknown; substring match, first hit wins."),
     },
     handler: (args) =>
       foundry.run(
-        `
+        SYS_HELPERS + `
         const { id, name } = args;
         let a = null;
         if (id) a = game.actors.get(id);
@@ -74,30 +76,21 @@ export const actorTools = [
             || game.actors.find(x => x.name.toLowerCase().includes(n));
         }
         if (!a) return { error: "Actor not found." };
-        const sys = a.system ?? {};
-        const abil = sys.abilities ?? {};
-        const saves = sys.saves ?? {};
-        const skills = sys.skills ?? {};
+        const f = sysActorFull(a);
         return {
           id: a.id,
           name: a.name,
           type: a.type,
-          level: sys.details?.level?.value ?? null,
-          hp: sys.attributes?.hp ?? null,
-          ac: sys.attributes?.ac?.value ?? null,
-          speed: sys.attributes?.speed?.value ?? null,
-          abilities: Object.fromEntries(
-            Object.entries(abil).map(([k, v]) => [k, v?.mod ?? v?.value ?? null])
-          ),
-          saves: Object.fromEntries(
-            Object.entries(saves).map(([k, v]) => [k, v?.value ?? v?.mod ?? null])
-          ),
-          skills: Object.fromEntries(
-            Object.entries(skills).map(([k, v]) => [k, v?.value ?? v?.mod ?? null])
-          ),
-          traits: sys.traits?.value ?? [],
+          level: f.level,
+          hp: f.hp,
+          ac: f.ac,
+          speed: f.speed,
+          abilities: f.abilities,
+          saves: f.saves,
+          skills: f.skills,
+          traits: f.traits,
           items: a.items.map(i => ({ id: i.id, name: i.name, type: i.type, img: i.img, hasImg: !!i.img && !i.img.includes("mystery-man") && !i.img.includes("icons/svg") })),
-          notes: sys.details?.publicNotes ?? sys.details?.biography?.value ?? null,
+          notes: f.notes,
         };
         `,
         args
@@ -107,7 +100,7 @@ export const actorTools = [
   {
     name: "set_actor_hp",
     description:
-      "Set an actor's current HP to an absolute value, or apply a delta (damage/healing). Provide exactly one of `value` or `delta`.",
+      "Set an actor's current HP to an absolute value, or apply a delta (damage/healing). Provide exactly one of `value` or `delta`. Uses the shared `system.attributes.hp` path (works on pf2e, dnd5e, and most systems).",
     schema: {
       id: z.string().optional(),
       name: z.string().optional(),
@@ -126,7 +119,7 @@ export const actorTools = [
         }
         if (!a) return { error: "Actor not found." };
         const hp = a.system?.attributes?.hp;
-        if (!hp) return { error: "Actor has no HP attribute." };
+        if (!hp) return { error: "Actor has no system.attributes.hp on this system." };
         let next = value != null ? value : hp.value + (delta ?? 0);
         next = Math.max(0, Math.min(next, hp.max ?? next));
         await a.update({ "system.attributes.hp.value": next });
@@ -139,7 +132,7 @@ export const actorTools = [
   {
     name: "update_actor",
     description:
-      "Low-level actor update. Pass a `data` object of Foundry update paths to values, e.g. {\"system.details.level.value\": 5}. Powerful but unguarded — prefer specific tools when one exists.",
+      "Low-level actor update. Pass a `data` object of Foundry update paths to values (paths are game-system-specific), e.g. {\"system.attributes.hp.max\": 40}. Powerful but unguarded — prefer specific tools when one exists.",
     schema: {
       id: z.string().describe("Actor id (required for safety)."),
       data: z.record(z.any()).describe("Foundry document update object (dot-path keys)."),

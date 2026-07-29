@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { foundry } from "../foundry-client.js";
+import { SYS_HELPERS } from "../systems/adapter.js";
 
 /**
  * Combat tracker tools. Operates on the active combat encounter.
@@ -11,7 +12,7 @@ export const combatTools = [
       "Get the current combat encounter: round, whose turn it is, and the initiative order with each combatant's HP. Returns {active:false} if no combat is running.",
     schema: {},
     handler: () =>
-      foundry.run(`
+      foundry.run(SYS_HELPERS + `
         const c = game.combat;
         if (!c) return { active: false };
         return {
@@ -27,9 +28,7 @@ export const combatTools = [
             initiative: t.initiative,
             isCurrent: idx === c.turn,
             defeated: t.isDefeated,
-            hp: t.actor?.system?.attributes?.hp
-              ? { value: t.actor.system.attributes.hp.value, max: t.actor.system.attributes.hp.max }
-              : null,
+            hp: t.actor ? __hp(t.actor) : null,
           })),
         };
       `),

@@ -272,25 +272,40 @@ export const npcTools = [
   {
     name: "add_currency",
     description:
-      "Add coins directly to an actor's PF2e currency (real gp/sp/cp/pp via the system's coin handling), NOT as a separate item. Amounts default to 0.",
+      "Add coins to an actor's currency (system-aware). pf2e uses its coin API (pp/gp/sp/cp); dnd5e updates system.currency (pp/gp/ep/sp/cp). Amounts default to 0; negatives subtract (floored at 0).",
     schema: {
       id: z.string().optional(),
       name: z.string().optional(),
       pp: z.number().optional(),
       gp: z.number().optional(),
+      ep: z.number().optional().describe("Electrum (dnd5e only)."),
       sp: z.number().optional(),
       cp: z.number().optional(),
     },
     handler: (args) =>
       foundry.run(
         `
-        const { id, name, pp = 0, gp = 0, sp = 0, cp = 0 } = args;
+        const { id, name, pp = 0, gp = 0, ep = 0, sp = 0, cp = 0 } = args;
         let a = id ? game.actors.get(id) : null;
         if (!a && name) { const n = name.toLowerCase(); a = game.actors.find(x => x.name.toLowerCase() === n) || game.actors.find(x => x.name.toLowerCase().includes(n)); }
         if (!a) return { error: "Actor not found." };
-        if (!a.inventory?.addCoins) return { error: "This actor/system has no coin API (not PF2e?)." };
-        await a.inventory.addCoins({ pp, gp, sp, cp });
-        return { actor: a.name, added: { pp, gp, sp, cp }, totalGp: a.inventory.coins?.goldValue ?? null };
+        const sysId = game.system?.id;
+        if (sysId === "pf2e") {
+          if (!a.inventory?.addCoins) return { error: "PF2e coin API unavailable on this actor." };
+          await a.inventory.addCoins({ pp, gp, sp, cp });
+          return { system: "pf2e", actor: a.name, added: { pp, gp, sp, cp }, totalGp: a.inventory.coins?.goldValue ?? null };
+        }
+        if (sysId === "dnd5e") {
+          const cur = a.system?.currency || {};
+          const upd = {};
+          const bump = (k, d) => { if (d) upd["system.currency." + k] = Math.max(0, (cur[k] || 0) + d); };
+          bump("pp", pp); bump("gp", gp); bump("ep", ep); bump("sp", sp); bump("cp", cp);
+          if (!Object.keys(upd).length) return { error: "No amounts given." };
+          await a.update(upd);
+          const c = a.system?.currency || {};
+          return { system: "dnd5e", actor: a.name, added: { pp, gp, ep, sp, cp }, currency: { pp: c.pp, gp: c.gp, ep: c.ep, sp: c.sp, cp: c.cp } };
+        }
+        return { error: "add_currency supports pf2e and dnd5e; this world runs '" + (sysId || "unknown") + "'. Use update_actor for its currency path." };
         `,
         args
       ),
