@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { writeFile, mkdir } from "node:fs/promises";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { foundry } from "../foundry-client.js";
@@ -38,6 +38,34 @@ function crossWorldKeyForName(name, excludeWorldId) {
     } catch { /* skip unreadable/absent files */ }
   }
   return null;
+}
+
+// Propagate a player's new key to every OTHER world where a same-named entry exists,
+// so a linked player stays on one key everywhere. Returns the world ids updated.
+function propagateKeyToWorlds(name, newKey, excludeWorldId) {
+  const root = config.cogm.worldstateRoot;
+  const n = (name || "").trim().toLowerCase();
+  const updated = [];
+  if (!n) return updated;
+  let worlds = [];
+  try { worlds = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); }
+  catch { return updated; }
+  for (const w of worlds) {
+    if (w === excludeWorldId) continue;
+    const file = path.join(root, w, "player_keys.json");
+    let arr;
+    try { arr = JSON.parse(readFileSync(file, "utf8")); } catch { continue; }
+    if (!Array.isArray(arr)) continue;
+    let changed = false;
+    for (const e of arr) {
+      if (e && (e.name || "").trim().toLowerCase() === n) { e.key = newKey; changed = true; }
+    }
+    if (changed) {
+      try { writeFileSync(file, JSON.stringify(arr, null, 2) + "\n"); updated.push(w); }
+      catch { /* skip unwritable files */ }
+    }
+  }
+  return updated;
 }
 
 async function loadUsers() {
@@ -244,8 +272,11 @@ export const playerTools = [
   {
     name: "regenerate_player_keys",
     description:
-      "Generate a fresh API key for existing player entries in the CONNECTED world's player_keys.json (invalidating the old key). Target ONE (userId or name) or all:true. Takes effect immediately (no restart) — redistribute the new key(s). GM-only. Returns the new keys.",
-    schema: { ...targetSchema },
+      "Generate a fresh API key for existing player entries in the CONNECTED world's player_keys.json (invalidating the old key). Target ONE (userId or name) or all:true. CROSS-WORLD by default: the new key is also written to every OTHER world where a same-named player has a key, so a linked player stays on one key everywhere — pass thisWorldOnly:true to rotate only this world. Takes effect immediately (no restart) — redistribute the new key(s). GM-only. Returns the new keys and which worlds were updated.",
+    schema: {
+      ...targetSchema,
+      thisWorldOnly: z.boolean().optional().describe("Only rotate this world's key; don't propagate to the player's other worlds. Default false."),
+    },
     handler: async (args) => {
       const keys = readPlayerKeys();
       let targets;
@@ -258,10 +289,18 @@ export const playerTools = [
       if (!targets.length) return { error: "No matching player entries to regenerate." };
       for (const t of targets) t.key = genKey();
       const p = await saveKeys(keys);
+      const propagated = [];
+      if (!args.thisWorldOnly) {
+        for (const t of targets) {
+          const worlds = propagateKeyToWorlds(t.name, t.key, worldId());
+          if (worlds.length) propagated.push({ name: t.name, worlds });
+        }
+      }
       return {
         world: worldId(),
         path: p,
         regenerated: targets.map((t) => ({ userId: t.userId, name: t.name, key: t.key })),
+        propagatedToWorlds: propagated,
         players: keys,
       };
     },

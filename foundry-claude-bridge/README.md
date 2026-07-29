@@ -145,7 +145,7 @@ which the session-recorder then uses to transcribe names accurately.
   - `add_player_keys` — add one player (`userId`/`name`) or `all:true`; generates keys.
   - `set_player_key` — set a player's key to a specific value (e.g. to match another world).
   - `remove_player_keys` — revoke one or `all`.
-  - `regenerate_player_keys` — rotate a key for one or `all`.
+  - `regenerate_player_keys` — rotate a key for one or `all`; by default the new key is synced to the player's other worlds too (`thisWorldOnly` to opt out).
   - `set_player_write` — toggle edit access (`write`) for one or `all`.
 
   Typical flow: spin up a world, add players in Foundry, then in Claude:
