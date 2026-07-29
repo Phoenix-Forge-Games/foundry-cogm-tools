@@ -30,6 +30,18 @@ const PLAYER_RULES = {
   remove_actor_items: { kind: "write", collection: "actors", refArgs: ["id", "name"], level: OWNER },
   add_currency: { kind: "write", collection: "actors", refArgs: ["id", "name"], level: OWNER },
   update_actor_item: { kind: "write", collection: "actors", refArgs: ["actorId", "actorName"], level: OWNER },
+
+  // Co-GM session transcripts — read-only, gated by the per-player `transcripts` flag
+  // (the worldstate stays GM-only; only the raw session record is opened up).
+  list_sessions: { kind: "transcripts" },
+  get_transcript: { kind: "transcripts" },
+  search_transcripts: { kind: "transcripts" },
+
+  // Personal logs — a player may create journals (they end up owning the result) and
+  // append to / edit journals they OWN. Requires write access; ownership-checked.
+  create_journal: { kind: "create" },
+  append_journal_page: { kind: "write", collection: "journal", refArgs: ["id", "name"], level: OWNER },
+  update_journal_page: { kind: "write", collection: "journal", refArgs: ["id", "name"], level: OWNER },
 };
 
 export function resolvePrincipal(token) {
@@ -40,7 +52,7 @@ export function resolvePrincipal(token) {
   const p =
     readPlayerKeys().find((k) => k && k.key === token) ||
     (config.bridge.playerKeys || []).find((k) => k && k.key === token);
-  if (p && p.userId) return { role: "player", userId: p.userId, name: p.name || "player", write: p.write !== false };
+  if (p && p.userId) return { role: "player", userId: p.userId, name: p.name || "player", write: p.write !== false, transcripts: p.transcripts === true };
   return null;
 }
 
@@ -89,6 +101,16 @@ export async function authorize(principal, toolName, args) {
   const rule = PLAYER_RULES[toolName];
   if (!rule) return { allow: false, reason: "This tool is GM-only." };
   if (rule.kind === "info") return { allow: true, kind: "info" };
+  if (rule.kind === "transcripts") {
+    return principal.transcripts
+      ? { allow: true, kind: "info" }
+      : { allow: false, reason: "Transcript access isn't enabled for your key — ask your GM to turn it on." };
+  }
+  if (rule.kind === "create") {
+    return principal.write
+      ? { allow: true, kind: "create", target: "journal" }
+      : { allow: false, reason: "Your access is read-only." };
+  }
   if (rule.kind === "write" && !principal.write) return { allow: false, reason: "Your access is read-only." };
   if (rule.kind === "list") {
     return { allow: true, kind: "list", postFilter: { collection: rule.collection, level: rule.level, idField: rule.idField } };

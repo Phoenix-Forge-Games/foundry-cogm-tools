@@ -335,4 +335,34 @@ export const playerTools = [
       };
     },
   },
+
+  {
+    name: "set_player_transcripts",
+    description:
+      "Toggle whether player(s) may READ this world's session transcripts (list_sessions / get_transcript / search_transcripts) — e.g. so they can build their own recaps or in-character logs. The living worldstate stays GM-only regardless. Target ONE (userId or name) or all:true. Takes effect immediately (no restart). GM-only.",
+    schema: {
+      ...targetSchema,
+      transcripts: z.boolean().describe("true = this player may read session transcripts; false = cannot (default for new players)."),
+    },
+    handler: async (args) => {
+      const keys = readPlayerKeys();
+      let targets;
+      if (args.all) targets = keys;
+      else {
+        const r = indexInKeys(keys, args);
+        if (r.error) return r;
+        targets = [keys[r.i]];
+      }
+      if (!targets.length) return { error: "No matching player entries to update." };
+      for (const t of targets) t.transcripts = args.transcripts;
+      const p = await saveKeys(keys);
+      return {
+        world: worldId(),
+        path: p,
+        transcripts: args.transcripts,
+        updated: targets.map((t) => ({ userId: t.userId, name: t.name, transcripts: t.transcripts === true })),
+        players: keys,
+      };
+    },
+  },
 ];

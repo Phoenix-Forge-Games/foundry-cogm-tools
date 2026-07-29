@@ -42,10 +42,10 @@ function buildMcpServer(principal) {
 
       // --- Run the tool ---
       try {
-        let result = await tool.handler(a);
+        let result = await tool.handler(a, principal);
         if (decision.postFilter) result = await filterResult(principal, decision.postFilter, result);
 
-        if (principal.role === "player" && decision.kind === "write") {
+        if (principal.role === "player" && (decision.kind === "write" || decision.kind === "create")) {
           recordPlayerAction({ player: principal.name, userId: principal.userId, tool: tool.name, target: decision.target, summary: shortArgs });
         }
 

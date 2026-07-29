@@ -132,10 +132,10 @@ export const journalTools = [
       pageName: z.string().optional().describe("Name of the page (defaults to the entry name)."),
       folder: z.string().optional().describe("JournalEntry folder name (created if missing)."),
     },
-    handler: (args) =>
+    handler: (args, principal) =>
       foundry.run(
         `
-        const { name, content, pageName, folder } = args;
+        const { name, content, pageName, folder, ownerUserId } = args;
         const looksHtml = /<[a-z][\\s\\S]*>/i.test(content);
         const html = looksHtml
           ? content
@@ -144,10 +144,13 @@ export const journalTools = [
         if (folder) { let f = game.folders.find(x => x.type === "JournalEntry" && x.name === folder); if (!f) f = await Folder.create({ name: folder, type: "JournalEntry" }); folderId = f.id; }
         const data = { name, pages: [{ name: pageName || name, type: "text", text: { content: html } }] };
         if (folderId) data.folder = folderId;
+        // When a player creates a journal, give THEM ownership (GMs always retain full
+        // access) so they can maintain it as a personal log; default others to none.
+        if (ownerUserId) data.ownership = { default: CONST.DOCUMENT_OWNERSHIP_LEVELS.NONE, [ownerUserId]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER };
         const entry = await JournalEntry.create(data);
-        return { id: entry.id, name: entry.name, folder: folder || null, pageId: entry.pages.contents[0]?.id };
+        return { id: entry.id, name: entry.name, folder: folder || null, pageId: entry.pages.contents[0]?.id, ownedBy: ownerUserId || null };
         `,
-        args
+        { ...args, ownerUserId: principal?.role === "player" ? principal.userId : null }
       ),
   },
 

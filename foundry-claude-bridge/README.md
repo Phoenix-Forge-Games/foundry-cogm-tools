@@ -136,8 +136,11 @@ which the session-recorder then uses to transcribe names accurately.
   matched against the **connected world's** `player_keys.json` (then, as a legacy
   fallback, the global `.env BRIDGE_PLAYER_KEYS`). Each key binds to a Foundry
   `userId` and is enforced against *that user's* permissions (Observer = read;
-  documents they Own = write); everything else is default-denied. Player actions
-  are logged (per-campaign audit log) and surfaced to the GM on their next request.
+  documents they Own = write); everything else is default-denied. Two opt-in
+  extras: `set_player_transcripts` lets a player read this world's session
+  transcripts (for personal recaps/logs), and players may create & edit journals
+  they own — but the living **worldstate stays GM-only**. Player actions are logged
+  (per-campaign audit log) and surfaced to the GM on their next request.
 - **The GM manages keys through Claude** — no file editing, no restart (changes take
   effect on the next request):
   - `list_player_keys` — show this world's keys, plus users with no key yet.
@@ -147,6 +150,7 @@ which the session-recorder then uses to transcribe names accurately.
   - `remove_player_keys` — revoke one or `all`.
   - `regenerate_player_keys` — rotate a key for one or `all`; by default the new key is synced to the player's other worlds too (`thisWorldOnly` to opt out).
   - `set_player_write` — toggle edit access (`write`) for one or `all`.
+  - `set_player_transcripts` — toggle whether a player may read this world's session **transcripts** (for building their own recaps/logs) — one or `all`. Off by default; the worldstate stays GM-only.
 
   Typical flow: spin up a world, add players in Foundry, then in Claude:
   *"list the players"* → *"add all of them to the bridge"* → hand each player their key.
