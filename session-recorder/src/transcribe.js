@@ -32,9 +32,14 @@ function newestSession() {
   return candidates[0].full;
 }
 
-function loadKeyterms() {
-  const f = path.join(ROOT, "keyterms.txt");
-  if (!existsSync(f)) return [];
+function loadKeyterms(sessionDir) {
+  // Prefer a per-campaign keyterms.txt (written by the bridge's build_keyterms
+  // into the world's recordings folder), then fall back to the repo default.
+  const candidates = [];
+  if (sessionDir) candidates.push(path.join(sessionDir, "..", "keyterms.txt"));
+  candidates.push(path.join(ROOT, "keyterms.txt"));
+  const f = candidates.find((c) => existsSync(c));
+  if (!f) return [];
   const terms = readFileSync(f, "utf8").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   // Deepgram caps at 500 total tokens across all keyterms; budget by word count
   // (conservative), keeping file order (most-valuable proper nouns first).
@@ -51,7 +56,7 @@ function loadKeyterms() {
     out.push(t);
     est += cost;
   }
-  console.error(`[keyterms] using ${out.length} terms, ~${est} est. tokens`);
+  console.error(`[keyterms] using ${out.length} terms from ${f}, ~${est} est. tokens`);
   return out;
 }
 
@@ -83,7 +88,7 @@ async function transcribeTrack(wavPath, keyterms) {
 export async function transcribeSession(sessionDir) {
   if (!config.deepgramKey) throw new Error("DEEPGRAM_API_KEY not set in .env");
   const manifest = JSON.parse(readFileSync(path.join(sessionDir, "manifest.json"), "utf8"));
-  const keyterms = loadKeyterms();
+  const keyterms = loadKeyterms(sessionDir);
   // New format: one Ogg/Opus file per utterance, each tagged with its session
   // offset. (Falls back to the legacy per-track WAV manifest if present.)
   const items = manifest.utterances

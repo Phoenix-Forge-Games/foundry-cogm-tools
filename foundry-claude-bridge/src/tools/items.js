@@ -300,4 +300,47 @@ export const itemTools = [
       );
     },
   },
+
+  {
+    name: "search_compendium",
+    description:
+      "READ-ONLY lookup: search the world item directory AND compendium packs by name and return every match with its UUID, pack, name, and type — WITHOUT creating or modifying anything (unlike grant_item, which grants a copy to an actor). Use to resolve @UUID[...] links for journals/handouts/loot text, or to find a document's pack + id. Optional documentType (Item, Actor, JournalEntry, RollTable, Macro, Scene, Adventure, Card, Playlist) and pack (id/label substring, e.g. 'spells' or 'monsters') filters narrow the search and keep it fast. Returns ALL matches up to limit so you can disambiguate (e.g. different sources/editions of the same name).",
+    schema: {
+      query: z.string().describe("Name to search for (case-insensitive substring, or set exact:true)."),
+      documentType: z.string().optional().describe("Restrict to one type: Item, Actor, JournalEntry, RollTable, Macro, Scene, Adventure, Card, Playlist. Omit to search all packs."),
+      pack: z.string().optional().describe("Only packs whose id or label contains this substring (e.g. 'spells')."),
+      exact: z.boolean().optional().describe("Exact (case-insensitive) name match instead of substring."),
+      includeWorld: z.boolean().optional().describe("Also search the world item directory (default true)."),
+      limit: z.number().int().positive().max(100).optional(),
+    },
+    handler: (args) =>
+      foundry.run(
+        `
+        const { query, documentType, pack, exact = false, includeWorld = true, limit = 25 } = args;
+        const q = String(query || "").toLowerCase();
+        if (!q) return { error: "query is required." };
+        const hit = (nm) => { nm = (nm || "").toLowerCase(); return exact ? nm === q : nm.includes(q); };
+        const matches = [];
+        if (includeWorld && (!documentType || documentType === "Item")) {
+          for (const i of game.items) {
+            if (!hit(i.name)) continue;
+            matches.push({ name: i.name, uuid: i.uuid, type: i.type, source: "world", pack: null, packLabel: "World Items" });
+            if (matches.length >= limit) return { query, count: matches.length, matches };
+          }
+        }
+        for (const p of game.packs) {
+          if (documentType && p.documentName !== documentType) continue;
+          if (pack) { const pf = pack.toLowerCase(); if (!p.collection.toLowerCase().includes(pf) && !String(p.metadata?.label || "").toLowerCase().includes(pf)) continue; }
+          let idx; try { idx = await p.getIndex(); } catch { continue; }
+          for (const e of idx) {
+            if (!hit(e.name)) continue;
+            matches.push({ name: e.name, uuid: e.uuid || ("Compendium." + p.collection + "." + e._id), type: e.type ?? null, source: "compendium", pack: p.collection, packLabel: p.metadata?.label ?? p.collection });
+            if (matches.length >= limit) return { query, count: matches.length, matches };
+          }
+        }
+        return { query, count: matches.length, matches };
+        `,
+        args
+      ),
+  },
 ];

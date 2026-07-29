@@ -15,6 +15,7 @@ import { chatTools } from "./chat.js";
 import { macroTools } from "./macros.js";
 import { playlistTools } from "./playlists.js";
 import { rolltableTools } from "./rolltables.js";
+import { dnd5eTools } from "./dnd5e.js";
 
 export const allTools = [
   ...worldTools,
@@ -34,4 +35,5 @@ export const allTools = [
   ...macroTools,
   ...playlistTools,
   ...rolltableTools,
+  ...dnd5eTools,
 ];
