@@ -1,28 +1,33 @@
-<ui:FluentWindow x:Class="CoGMLauncher.AppSettingsWindow"
+<UserControl x:Class="CoGMLauncher.AppSettingsView"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-        Title="Settings" Width="560" Height="660"
-        ExtendsContentIntoTitleBar="True" WindowBackdropType="Mica"
-        WindowCornerPreference="Round" WindowStartupLocation="CenterOwner">
-    <Grid>
+        FontSize="12">
+    <Grid Margin="6,10,6,6">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <ui:TitleBar Grid.Row="0" x:Name="TitleBarCtl" Title="Settings"/>
+        <!-- Header: title + close (X) top-right -->
+        <Grid Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock x:Name="TitleText" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <ui:Button x:Name="CloseXBtn" Content="✕" HorizontalAlignment="Right" VerticalAlignment="Top"
+                       Padding="9,3" Click="Close_Click" ToolTip="Close settings"/>
+        </Grid>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="14,4,14,4">
+        <!-- Scrollable form -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,2,0,2">
             <StackPanel x:Name="EnvPanel"/>
         </ScrollViewer>
 
-        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="14,8,14,14">
+        <!-- Save / Close anchored at the bottom -->
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,0">
             <ui:Button x:Name="SaveBtn" Content="Save" Icon="{ui:SymbolIcon Save24}" Appearance="Primary" Click="Save_Click"/>
             <TextBlock x:Name="UnsavedText" Text="Not saved!" Foreground="#F04747" FontWeight="SemiBold"
                        VerticalAlignment="Center" Margin="12,0,0,0" Visibility="Collapsed"/>
             <ui:Button x:Name="CloseBtn" Content="Close" Margin="12,0,0,0" Click="Close_Click"/>
         </StackPanel>
     </Grid>
-</ui:FluentWindow>
+</UserControl>

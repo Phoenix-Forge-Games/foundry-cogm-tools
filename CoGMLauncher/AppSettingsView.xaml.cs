@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -9,15 +8,19 @@ using UiButton = Wpf.Ui.Controls.Button;
 
 namespace CoGMLauncher;
 
-/// <summary>Popout env-key editor for one tool. Dirty-tracked, with an
-/// unsaved-changes guard on close. The on-disk .env is the source of truth: the
-/// form is populated from it, and Save writes back to it (and the launcher config).
-/// The bridge's BRIDGE_PLAYER_KEYS is edited as a table rather than raw JSON.</summary>
-public partial class AppSettingsWindow : Wpf.Ui.Controls.FluentWindow
+/// <summary>Inline env-key editor for one tool, hosted in the Control tab (it replaces
+/// the app cards while open). Dirty-tracked; raises <see cref="CloseRequested"/> when the
+/// user closes it. The on-disk .env is the source of truth: the form is populated from it,
+/// and Save writes back to it (and the launcher config). The bridge's BRIDGE_PLAYER_KEYS
+/// is edited as a table rather than raw JSON.</summary>
+public partial class AppSettingsView : UserControl
 {
     private const string PlayerKeysField = "BRIDGE_PLAYER_KEYS";
 
-    private readonly AppDef _app;
+    /// <summary>Raised when the view should be dismissed (X or Close, after any save prompt).</summary>
+    public event Action? CloseRequested;
+
+    private AppDef? _app;
     private readonly Dictionary<string, FrameworkElement> _fields = new();
     private readonly List<PlayerRow> _playerRows = new();
     private StackPanel? _playerRowsPanel;
@@ -26,18 +29,23 @@ public partial class AppSettingsWindow : Wpf.Ui.Controls.FluentWindow
     private bool _dirty;
     private static LauncherConfig Config => AppState.Config;
 
-    public AppSettingsWindow(AppDef app)
+    public AppSettingsView() => InitializeComponent();
+
+    private string ExamplePath => Path.Combine(Config.WorkingDir(_app!), ".env.example");
+    private string EnvPath => Path.Combine(Config.WorkingDir(_app!), ".env");
+
+    /// <summary>Load (or reload) the form for a tool. Call before showing the view.</summary>
+    public void Load(AppDef app)
     {
         _app = app;
-        InitializeComponent();
-        Title = $"{app.Display} — Settings & Keys";
-        TitleBarCtl.Title = Title;
+        TitleText.Text = $"{app.Display} — Settings & Keys";
+        _loaded = false;
         BuildForm();
         _loaded = true;
+        _dirty = false;
+        UnsavedText.Visibility = Visibility.Collapsed;
+        SaveBtn.Appearance = Wpf.Ui.Controls.ControlAppearance.Primary;
     }
-
-    private string ExamplePath => Path.Combine(Config.WorkingDir(_app), ".env.example");
-    private string EnvPath => Path.Combine(Config.WorkingDir(_app), ".env");
 
     private void BuildForm()
     {
@@ -46,6 +54,7 @@ public partial class AppSettingsWindow : Wpf.Ui.Controls.FluentWindow
         _playerRows.Clear();
         _playerRowsPanel = null;
         _hasPlayerTable = false;
+        if (_app == null) return;
 
         var fields = EnvFile.ParseExample(ExamplePath);
         if (fields.Count == 0)
@@ -58,6 +67,7 @@ public partial class AppSettingsWindow : Wpf.Ui.Controls.FluentWindow
             SaveBtn.IsEnabled = false;
             return;
         }
+        SaveBtn.IsEnabled = true;
 
         // Disk (.env) is the source of truth: show what's actually there first, then any
         // launcher-cached value, then the example default.
@@ -232,7 +242,7 @@ public partial class AppSettingsWindow : Wpf.Ui.Controls.FluentWindow
         return JsonSerializer.Serialize(list);
     }
 
-    // ---------- Save / dirty ----------
+    // ---------- Save / dirty / close ----------
 
     private void MarkDirty()
     {
@@ -254,6 +264,7 @@ public partial class AppSettingsWindow : Wpf.Ui.Controls.FluentWindow
 
     private void DoSave()
     {
+        if (_app == null) return;
         var vals = ReadForm();
         Config.Env[_app.Key] = vals;
         Config.Save();
@@ -265,18 +276,17 @@ public partial class AppSettingsWindow : Wpf.Ui.Controls.FluentWindow
     }
 
     private void Save_Click(object sender, RoutedEventArgs e) => DoSave();
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
-    protected override void OnClosing(CancelEventArgs e)
+    private void Close_Click(object sender, RoutedEventArgs e)
     {
         if (_dirty)
         {
             var r = MessageBox.Show(
                 "You have unsaved changes. Save before closing?",
                 "Unsaved changes", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
-            if (r == MessageBoxResult.Cancel) { e.Cancel = true; return; }
+            if (r == MessageBoxResult.Cancel) return;
             if (r == MessageBoxResult.Yes) DoSave();
         }
-        base.OnClosing(e);
+        CloseRequested?.Invoke();
     }
 }

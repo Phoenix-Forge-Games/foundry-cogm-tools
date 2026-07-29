@@ -82,6 +82,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         WireRunner(AppDef.Recorder, RecorderConsole);
 
         BuildControlCards();
+        SettingsView.CloseRequested += HideSettings;
 
         _settingsLoaded = true;
         Closing += (_, _) => { foreach (var r in AppState.Runners.Values) r.Stop(); };
@@ -115,7 +116,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private FrameworkElement BuildCard(AppDef app)
     {
         var ac = new AppCard();
-        var card = new Wpf.Ui.Controls.Card { Margin = new Thickness(0, 0, 0, 12) };
+        var card = new Wpf.Ui.Controls.Card { Margin = new Thickness(0, 0, 0, 20) };
         var panel = new StackPanel();
         panel.Children.Add(new TextBlock { Text = app.Display, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
 
@@ -218,7 +219,10 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (code != 0) { SetStatus(ac, "npm failed — see console tab", Red); log($"[install] npm install exited {code}."); return; }
 
             log("[install] Done.");
-            SetStatus(ac, "✅ Ready — open Settings & Keys, then Start", Green);
+            // Only nudge toward Settings when the settings are actually invalid; otherwise
+            // it's ready to start (don't prompt for a settings check on every update).
+            if (SettingsValid(app)) SetStatus(ac, "✅ Ready — click Start", Green);
+            else SetStatus(ac, "⚠ Settings needed — click Settings", Amber);
         }
         catch (Exception ex) { SetStatus(ac, "Error — see console tab", Red); log("[install] ERROR: " + ex.Message); }
         finally
@@ -255,9 +259,20 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private void BridgeLog_Click(object sender, RoutedEventArgs e) => OpenLog(AppDef.Bridge);
     private void RecorderLog_Click(object sender, RoutedEventArgs e) => OpenLog(AppDef.Recorder);
 
+    // Settings open INLINE in the Control tab, replacing the app cards (with a close X and
+    // Save/Close at the bottom). SettingsView.CloseRequested is wired once in the constructor.
     private void OpenSettings(AppDef app)
     {
-        new AppSettingsWindow(app) { Owner = this }.ShowDialog();
+        SettingsView.Load(app);
+        ControlScroll.Visibility = Visibility.Collapsed;
+        SettingsView.Visibility = Visibility.Visible;
+        Tabs.SelectedIndex = 0; // ensure the Control tab is fronted
+    }
+
+    private void HideSettings()
+    {
+        SettingsView.Visibility = Visibility.Collapsed;
+        ControlScroll.Visibility = Visibility.Visible;
         RefreshCards(); // re-validate after editing keys
     }
 
