@@ -37,6 +37,7 @@ It also updates the living worldstate, builds NPCs, runs the combat tracker, gen
 
 **Bridge tools (~90), grouped:**
 - **World / system** — health + system detection, users, world settings, proper-noun glossary, `build_keyterms`.
+- **Users & player keys** — Foundry user management (create / rename / re-role / delete) and **per-world** player API keys (add / list / get / set / regenerate / remove / toggle write); the same key links across a player's worlds automatically.
 - **Actors & tokens** — list / read / create / clone / update / delete; HP; portrait & token art; embedded items, currency, granting from world/compendia; place tokens; initiative. *(Reads adapt per game system.)*
 - **Items & compendia** — CRUD + bulk icon matching + read-only `search_compendium` (name → UUID).
 - **Journals** — list / read / full-text search; create; text **and image** pages; `copy_journal_page` (any page type); delete.

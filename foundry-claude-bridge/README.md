@@ -143,12 +143,21 @@ which the session-recorder then uses to transcribe names accurately.
   - `list_player_keys` — show this world's keys, plus users with no key yet.
   - `get_player_key` — get one player's current key (to re-send it to them).
   - `add_player_keys` — add one player (`userId`/`name`) or `all:true`; generates keys.
+  - `set_player_key` — set a player's key to a specific value (e.g. to match another world).
   - `remove_player_keys` — revoke one or `all`.
   - `regenerate_player_keys` — rotate a key for one or `all`.
   - `set_player_write` — toggle edit access (`write`) for one or `all`.
 
   Typical flow: spin up a world, add players in Foundry, then in Claude:
   *"list the players"* → *"add all of them to the bridge"* → hand each player their key.
+- **One key across worlds.** A player in several campaigns shouldn't juggle keys.
+  When `add_player_keys` adds someone whose **name** already has a key in another
+  world, it **reuses that same key** (the token resolves to the correct per-world
+  `userId` in each world's file). Pass `newKey:true` to force a fresh one. This is
+  why names should match across worlds — which the user-management tools make easy.
+- **User management (GM-only):** `create_user`, `update_user` (rename / re-role),
+  `delete_user` (two-step confirm). E.g. add a player to a new world with the same
+  name they use elsewhere, then `add_player_keys` links their existing key.
 - **Two-step delete confirmation** on every `delete_*` tool (preview → token → delete).
 - **Bounded call timeout** so a wedged/busy host fails fast instead of hanging.
 
