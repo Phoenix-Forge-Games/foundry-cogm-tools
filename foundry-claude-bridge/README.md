@@ -141,6 +141,7 @@ which the session-recorder then uses to transcribe names accurately.
 - **The GM manages keys through Claude** — no file editing, no restart (changes take
   effect on the next request):
   - `list_player_keys` — show this world's keys, plus users with no key yet.
+  - `get_player_key` — get one player's current key (to re-send it to them).
   - `add_player_keys` — add one player (`userId`/`name`) or `all:true`; generates keys.
   - `remove_player_keys` — revoke one or `all`.
   - `regenerate_player_keys` — rotate a key for one or `all`.

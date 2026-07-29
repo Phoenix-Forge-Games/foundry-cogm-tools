@@ -98,6 +98,23 @@ export const playerTools = [
   },
 
   {
+    name: "get_player_key",
+    description:
+      "Get ONE player's current API key (and write flag) from the CONNECTED world's player_keys.json — e.g. to re-send a player their key. Target by userId or name. GM-only.",
+    schema: {
+      userId: z.string().optional().describe("Target by Foundry user id."),
+      name: z.string().optional().describe("Target by name (exact, else unique substring) if userId unknown."),
+    },
+    handler: async (args) => {
+      const keys = readPlayerKeys();
+      const r = indexInKeys(keys, args);
+      if (r.error) return r;
+      const e = keys[r.i];
+      return { world: worldId(), userId: e.userId, name: e.name, key: e.key, write: e.write !== false };
+    },
+  },
+
+  {
     name: "add_player_keys",
     description:
       "Add player(s) to the CONNECTED world's player_keys.json and generate an API key for each. Target ONE player (userId or name) or all:true (every non-GM Foundry user in this world not already keyed). Players already present are skipped — use regenerate_player_keys to rotate. write defaults true (they can edit documents they Own). Takes effect immediately (no restart). GM-only. Returns the added entries WITH keys so you can distribute them.",
