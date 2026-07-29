@@ -40,10 +40,33 @@ public static class EnvFile
         return d;
     }
 
+    // Write the .env in .env.example field order, MERGING over whatever is already on
+    // disk so nothing is silently lost:
+    //   - a non-empty incoming value (settings form / launcher config) wins;
+    //   - otherwise the existing on-disk value is KEPT (never clobbered with a default);
+    //   - otherwise the .env.example default is used.
+    // Any keys already present in the .env that aren't part of the schema (hand-added or
+    // legacy/migration vars such as WORLDSTATE_PATH) are preserved at the end rather than
+    // being dropped.
     public static void WriteEnv(string envPath, List<EnvField> fields, Dictionary<string, string> values)
     {
-        var lines = fields.Select(f =>
-            $"{f.Key}={(values.TryGetValue(f.Key, out var v) && !string.IsNullOrEmpty(v) ? v : f.Default)}");
+        var existing = ReadEnv(envPath);
+        string Resolve(EnvField f)
+        {
+            if (values.TryGetValue(f.Key, out var v) && !string.IsNullOrEmpty(v)) return v;
+            if (existing.TryGetValue(f.Key, out var e) && !string.IsNullOrEmpty(e)) return e;
+            return f.Default;
+        }
+        var lines = fields.Select(f => $"{f.Key}={Resolve(f)}").ToList();
+
+        var known = new HashSet<string>(fields.Select(f => f.Key), StringComparer.OrdinalIgnoreCase);
+        var extra = existing.Where(kv => !known.Contains(kv.Key)).ToList();
+        if (extra.Count > 0)
+        {
+            lines.Add("");
+            lines.Add("# --- Preserved custom keys (not in .env.example) ---");
+            lines.AddRange(extra.Select(kv => $"{kv.Key}={kv.Value}"));
+        }
         File.WriteAllText(envPath, string.Join("\n", lines) + "\n");
     }
 

@@ -14,7 +14,6 @@ export const config = {
     url: process.env.FOUNDRY_URL || "http://localhost:30000",
     user: required("FOUNDRY_USER"),
     password: required("FOUNDRY_PASSWORD"),
-    worldTitle: process.env.FOUNDRY_WORLD_TITLE || "",
     adminPassword: process.env.FOUNDRY_ADMIN_PASSWORD || "",
     // Filesystem path to Foundry's user Data directory (for asset file ops).
     dataPath: process.env.FOUNDRY_DATA_PATH || "C:\\FoundryVTT\\Data",

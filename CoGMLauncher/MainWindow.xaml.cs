@@ -31,8 +31,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         foreach (var f in fields)
         {
             if (!FieldRequired(f)) continue;
-            var val = saved.TryGetValue(f.Key, out var sv) && !string.IsNullOrEmpty(sv) ? sv
-                    : existing.TryGetValue(f.Key, out var ev) && !string.IsNullOrEmpty(ev) ? ev
+            // Disk (.env) is the source of truth; fall back to the launcher cache, then default.
+            var val = existing.TryGetValue(f.Key, out var ev) && !string.IsNullOrEmpty(ev) ? ev
+                    : saved.TryGetValue(f.Key, out var sv) && !string.IsNullOrEmpty(sv) ? sv
                     : f.Default;
             if (IsPlaceholder(val)) return false;
         }
@@ -67,14 +68,12 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         InitializeComponent();
 
-        RepoUrlBox.Text = Config.RepoUrl;
         ReposDirBox.Text = Config.ReposDir;
         PatBox.Password = Config.GitHubPat;
         NodePathBox.Text = Config.NodePath;
         VersionText.Text = $"Installed launcher version: {UpdateService.Current}";
 
         // Wire dirty-tracking after seeding values so initial load doesn't flag "unsaved".
-        RepoUrlBox.TextChanged += (_, _) => MarkSettingsDirty();
         ReposDirBox.TextChanged += (_, _) => MarkSettingsDirty();
         NodePathBox.TextChanged += (_, _) => MarkSettingsDirty();
         PatBox.PasswordChanged += (_, _) => MarkSettingsDirty();
@@ -274,13 +273,20 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         catch (Exception ex) { LogTo(ConsoleFor(app))("[launcher] Couldn't open log: " + ex.Message); }
     }
 
-    // Write the saved keys to the tool's .env just before launching.
+    // Reconcile the tool's .env just before launching. The on-disk .env is the source
+    // of truth: we start from the launcher's cached values, then let every non-empty
+    // value already in the .env win. This means direct file edits (e.g. BRIDGE_PLAYER_KEYS
+    // pasted straight into .env, or a bridge tool rewriting it) survive a launch, while
+    // changes made in the app — which are written to .env on Save — are also respected.
     private void WriteEnvFile(AppDef app)
     {
-        var fields = EnvFile.ParseExample(Path.Combine(Config.WorkingDir(app), ".env.example"));
+        var dir = Config.WorkingDir(app);
+        var fields = EnvFile.ParseExample(Path.Combine(dir, ".env.example"));
         if (fields.Count == 0) return;
-        var vals = Config.Env.TryGetValue(app.Key, out var v) ? v : new();
-        EnvFile.WriteEnv(Path.Combine(Config.WorkingDir(app), ".env"), fields, vals);
+        var vals = new Dictionary<string, string>(Config.Env.TryGetValue(app.Key, out var v) ? v : new());
+        foreach (var kv in EnvFile.ReadEnv(Path.Combine(dir, ".env")))
+            if (!string.IsNullOrEmpty(kv.Value)) vals[kv.Key] = kv.Value;
+        EnvFile.WriteEnv(Path.Combine(dir, ".env"), fields, vals);
     }
 
     // ---------- Start ----------
@@ -311,7 +317,6 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
-        Config.RepoUrl = RepoUrlBox.Text.Trim();
         Config.ReposDir = ReposDirBox.Text.Trim();
         Config.GitHubPat = PatBox.Password;
         Config.NodePath = string.IsNullOrWhiteSpace(NodePathBox.Text) ? "node" : NodePathBox.Text.Trim();

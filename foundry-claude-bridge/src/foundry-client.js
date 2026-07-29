@@ -160,7 +160,6 @@ export class FoundryClient {
   }
 
   async _verifyWorld() {
-    const { worldTitle } = config.foundry;
     const info = await this.page.evaluate(() => ({
       worldId: game.world?.id,
       world: game.world?.title ?? game.world?.id,
@@ -170,12 +169,9 @@ export class FoundryClient {
       isGM: game.user?.isGM,
     }));
     this.world = { id: info.worldId || null, title: info.world || null, systemId: info.system || null };
-    log.info("Connected world:", info);
+    log.info(`Connected to world "${info.world}" (system: ${info.system} ${info.systemVersion || ""}) as ${info.user}.`);
     if (!info.isGM) {
       log.warn(`Bot user "${info.user}" is NOT a Gamemaster — writes may be blocked.`);
-    }
-    if (worldTitle && info.world && info.world !== worldTitle) {
-      log.warn(`Expected world "${worldTitle}" but got "${info.world}".`);
     }
   }
 

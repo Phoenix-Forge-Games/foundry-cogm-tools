@@ -56,7 +56,6 @@ Fill in `.env` (see the file's comments for the full list):
 |---|---|
 | `FOUNDRY_URL` | Your Foundry server URL (e.g. `http://localhost:30000`). |
 | `FOUNDRY_USER` / `FOUNDRY_PASSWORD` | The GM bot user from step 2 — set `FOUNDRY_USER=Claude`. This exact name **and** password must exist as a Gamemaster user in **every world** on the server (see Prerequisites). |
-| `FOUNDRY_WORLD_TITLE` | Optional sanity check; blank = accept whatever world is loaded. |
 | `FOUNDRY_DATA_PATH` | Path to Foundry's user **Data** dir (for asset/file tools). |
 | `BRIDGE_API_KEY` | The **GM key** — long random secret, full access. |
 | `BRIDGE_PLAYER_KEYS` | Optional per-player keys (JSON array; see below). |

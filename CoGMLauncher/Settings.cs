@@ -19,9 +19,14 @@ public class AppDef
 
 public class LauncherConfig
 {
-    public string RepoUrl { get; set; } = "https://github.com/Phoenix-Forge-Games/foundry-cogm-tools.git";
-    public string GitHubOwner { get; set; } = "Phoenix-Forge-Games";
-    public string GitHubRepo { get; set; } = "foundry-cogm-tools";
+    // The public repository is hard-coded — not user-configurable. Getter-only +
+    // [JsonIgnore] so a stale config.json can't point the launcher elsewhere.
+    [JsonIgnore] public string RepoUrl => "https://github.com/Phoenix-Forge-Games/foundry-cogm-tools.git";
+    [JsonIgnore] public string GitHubOwner => "Phoenix-Forge-Games";
+    [JsonIgnore] public string GitHubRepo => "foundry-cogm-tools";
+
+    // Optional GitHub token. Only needed while the repo is PRIVATE; leave blank once
+    // it's public — clone/pull and update all work unauthenticated on a public repo.
     public string GitHubPat { get; set; } = "";
     public string NodePath { get; set; } = "node";
 

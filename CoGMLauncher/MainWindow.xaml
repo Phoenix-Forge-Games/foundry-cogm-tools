@@ -53,11 +53,9 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="6,12,6,6">
                         <TextBlock Text="Repository &amp; Install" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                        <TextBlock Text="Git repository URL"/>
-                        <ui:TextBox x:Name="RepoUrlBox" Margin="0,2,0,10"/>
                         <TextBlock Text="Install location (repo is cloned here)"/>
                         <ui:TextBox x:Name="ReposDirBox" Margin="0,2,0,10"/>
-                        <TextBlock Text="GitHub token (fine-grained PAT, read access — for the private repo &amp; updates)"/>
+                        <TextBlock Text="GitHub token — optional; only needed while the repo is private. Leave blank once it's public."/>
                         <ui:PasswordBox x:Name="PatBox" Margin="0,2,0,10"/>
                         <TextBlock Text="Node executable"/>
                         <ui:TextBox x:Name="NodePathBox" Margin="0,2,0,10"/>
