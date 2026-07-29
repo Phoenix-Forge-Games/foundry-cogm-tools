@@ -1,5 +1,5 @@
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { config } from "./config.js";
 import { foundry } from "./foundry-client.js";
 
@@ -41,4 +41,29 @@ export function recordingsSearchDirs() {
 // --- Audit log ---
 export function auditLogFile() {
   return path.join(config.bridge.auditRoot, worldId(), "player-audit.log");
+}
+
+// --- Per-world player keys ---
+// Player API keys are scoped to a world (Foundry user ids are world-specific), so
+// they live alongside that world's worldstate as player_keys.json — a JSON array of
+// { key, userId, name, write }. Managed by the GM via the player-key tools.
+export function playerKeysFile() {
+  return path.join(config.cogm.worldstateRoot, worldId(), "player_keys.json");
+}
+
+// Read the connected world's player keys. Cached by file mtime so the auth path
+// doesn't re-parse on every request, but still picks up tool edits without a restart.
+let _pkCache = { path: null, mtimeMs: -1, keys: [] };
+export function readPlayerKeys() {
+  const p = playerKeysFile();
+  try {
+    const { mtimeMs } = statSync(p);
+    if (_pkCache.path === p && _pkCache.mtimeMs === mtimeMs) return _pkCache.keys;
+    const parsed = JSON.parse(readFileSync(p, "utf8"));
+    const keys = Array.isArray(parsed) ? parsed : [];
+    _pkCache = { path: p, mtimeMs, keys };
+    return keys;
+  } catch {
+    return []; // missing/invalid → no per-world keys
+  }
 }

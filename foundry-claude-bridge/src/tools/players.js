@@ -1,132 +1,216 @@
 import { z } from "zod";
-import { readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { foundry } from "../foundry-client.js";
+import { playerKeysFile, readPlayerKeys, worldId } from "../campaign.js";
 
 /**
- * Player-key management. GM-only (not listed in access.js PLAYER_RULES, so player
- * keys are default-denied). Pulls the connected world's users and writes a
- * BRIDGE_PLAYER_KEYS array into the bridge's .env — one scoped key per player —
- * preserving any keys already assigned. The bridge must be RESTARTED to load them.
+ * Per-world player-key management. Player API keys are scoped to a world (Foundry
+ * user ids are world-specific), so they live in that world's player_keys.json next
+ * to its Worldstate.md. All tools here are GM-only (not listed in access.js
+ * PLAYER_RULES) and take effect immediately — the auth path re-reads the file (it's
+ * cached by mtime), so no bridge restart is needed after a change.
  */
-
-const KEY = "BRIDGE_PLAYER_KEYS";
-
-// Resolve the .env the running process actually loaded (dotenv reads cwd/.env),
-// falling back to the one next to package.json.
-function resolveEnvPath() {
-  const cwdEnv = path.resolve(process.cwd(), ".env");
-  if (existsSync(cwdEnv)) return cwdEnv;
-  const modEnv = fileURLToPath(new URL("../../.env", import.meta.url));
-  return existsSync(modEnv) ? modEnv : cwdEnv;
-}
 
 const genKey = () => randomBytes(24).toString("base64url"); // ~32-char URL-safe secret
 
-// Replace (or append) a single KEY=value line, preserving all other lines/comments.
-function setEnvLine(envText, key, value) {
-  const lines = (envText || "").split(/\r?\n/);
-  let found = false;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].startsWith(key + "=")) { lines[i] = `${key}=${value}`; found = true; break; }
-  }
-  if (!found) lines.push(`${key}=${value}`);
-  while (lines.length && lines[lines.length - 1] === "") lines.pop(); // trim trailing blanks
-  return lines.join("\n") + "\n";
+async function loadUsers() {
+  const data = await foundry.run(`
+    return {
+      meId: game.user?.id,
+      users: game.users.contents.map(u => ({ id: u.id, name: u.name, role: u.role, isGM: u.isGM, active: u.active })),
+    };
+  `);
+  return data && Array.isArray(data.users) ? data : { meId: null, users: [] };
 }
 
-function readEnvValue(envText, key) {
-  const line = (envText || "").split(/\r?\n/).find((l) => l.startsWith(key + "="));
-  return line ? line.slice(key.length + 1) : "";
+async function saveKeys(keys) {
+  const p = playerKeysFile();
+  await mkdir(path.dirname(p), { recursive: true });
+  await writeFile(p, JSON.stringify(keys, null, 2) + "\n", "utf8");
+  return p;
 }
+
+// Match a single Foundry user (for add): by userId, else exact name, else unique substring.
+function resolveUser(users, args) {
+  if (args.userId) {
+    const u = users.find((x) => x.id === args.userId);
+    return u || { error: `No user with id ${args.userId} in this world.` };
+  }
+  if (args.name) {
+    const n = args.name.toLowerCase();
+    const exact = users.filter((x) => (x.name || "").toLowerCase() === n);
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1) return { error: `Multiple users named "${args.name}"; use userId.` };
+    const partial = users.filter((x) => (x.name || "").toLowerCase().includes(n));
+    if (partial.length === 1) return partial[0];
+    if (partial.length > 1) return { error: `Multiple users match "${args.name}"; use userId.` };
+    return { error: `No user matching "${args.name}" in this world.` };
+  }
+  return { error: "Provide userId, name, or all:true." };
+}
+
+// Find the index of a single entry within the key file (for remove/regenerate/set_write).
+function indexInKeys(keys, args) {
+  if (args.userId) {
+    const i = keys.findIndex((k) => k.userId === args.userId);
+    return i >= 0 ? { i } : { error: `No keyed player with userId ${args.userId}.` };
+  }
+  if (args.name) {
+    const n = args.name.toLowerCase();
+    let hits = keys.map((k, i) => ({ k, i })).filter((x) => (x.k.name || "").toLowerCase() === n);
+    if (hits.length === 0) hits = keys.map((k, i) => ({ k, i })).filter((x) => (x.k.name || "").toLowerCase().includes(n));
+    if (hits.length === 1) return { i: hits[0].i };
+    if (hits.length > 1) return { error: `Multiple keyed players match "${args.name}"; use userId.` };
+    return { error: `No keyed player matching "${args.name}".` };
+  }
+  return { error: "Provide userId, name, or all:true." };
+}
+
+const targetSchema = {
+  userId: z.string().optional().describe("Target one player by Foundry user id."),
+  name: z.string().optional().describe("Target one player by name (exact, else unique substring) if userId unknown."),
+  all: z.boolean().optional().describe("Target every applicable player instead of one."),
+};
 
 export const playerTools = [
   {
-    name: "sync_player_keys",
+    name: "list_player_keys",
     description:
-      "Pull the connected world's users (players) and write them into the bridge's .env as BRIDGE_PLAYER_KEYS — one permission-scoped API key per player. Existing keys/write-flags are preserved (matched by Foundry user id); brand-new players get a freshly generated key. Excludes the bridge's own bot user (and other Gamemasters unless includeGM). GM-only. The bridge must be RESTARTED afterward to load the new keys. Returns the full resulting list (including keys) so the GM can distribute them, plus a summary of what changed.",
+      "List the CONNECTED world's player API keys (from its player_keys.json), including each player's key, name, userId and write flag. Also reports Foundry users in this world who have no key yet (missing) and keyed entries whose user no longer exists (orphans). GM-only. Player keys are per-world.",
+    schema: {},
+    handler: async () => {
+      const keys = readPlayerKeys();
+      const { users, meId } = await loadUsers();
+      const players = users.filter((u) => !u.isGM && u.id !== meId);
+      const haveIds = new Set(keys.map((k) => k.userId));
+      const playerIds = new Set(players.map((u) => u.id));
+      return {
+        world: worldId(),
+        path: playerKeysFile(),
+        count: keys.length,
+        players: keys,
+        missing: players.filter((u) => !haveIds.has(u.id)).map((u) => ({ userId: u.id, name: u.name })),
+        orphans: keys.filter((k) => !playerIds.has(k.userId)).map((k) => ({ userId: k.userId, name: k.name })),
+      };
+    },
+  },
+
+  {
+    name: "add_player_keys",
+    description:
+      "Add player(s) to the CONNECTED world's player_keys.json and generate an API key for each. Target ONE player (userId or name) or all:true (every non-GM Foundry user in this world not already keyed). Players already present are skipped — use regenerate_player_keys to rotate. write defaults true (they can edit documents they Own). Takes effect immediately (no restart). GM-only. Returns the added entries WITH keys so you can distribute them.",
     schema: {
-      write: z.boolean().optional().describe("Default write access (edit docs they Own) for NEWLY added players. Default true."),
-      includeGM: z.boolean().optional().describe("Also create scoped keys for other Gamemaster users (the bridge bot is always excluded). Default false — GMs normally use the GM key."),
-      regenerate: z.boolean().optional().describe("Force a brand-new key for EVERY player, replacing existing ones. Default false."),
-      prune: z.boolean().optional().describe("Drop existing entries whose userId is no longer a user in this world. Default false (kept and reported as orphans)."),
-      dryRun: z.boolean().optional().describe("Compute the new list but do NOT modify .env. Default false."),
+      ...targetSchema,
+      write: z.boolean().optional().describe("Grant write access (edit owned docs) to the added players. Default true."),
     },
     handler: async (args) => {
-      const defWrite = args.write !== false; // default true
-      const envPath = resolveEnvPath();
-
-      // 1) Pull users + this bot's id from the live world.
-      const data = await foundry.run(`
-        return {
-          meId: game.user?.id,
-          users: game.users.contents.map(u => ({ id: u.id, name: u.name, role: u.role, isGM: u.isGM })),
-        };
-      `);
-      if (!data || !Array.isArray(data.users)) return { error: "Could not read users from Foundry." };
-
-      const candidates = data.users.filter(
-        (u) => u.id !== data.meId && (args.includeGM ? true : !u.isGM)
-      );
-
-      // 2) Read current .env + existing player keys.
-      let envText;
-      try { envText = await readFile(envPath, "utf8"); }
-      catch (e) { return { error: `Could not read .env at ${envPath}: ${e.message}` }; }
-
-      let current = [];
-      try {
-        const parsed = JSON.parse(readEnvValue(envText, KEY) || "[]");
-        if (Array.isArray(parsed)) current = parsed;
-      } catch { current = []; }
-      const byId = new Map(current.filter((e) => e && e.userId).map((e) => [e.userId, e]));
-
-      // 3) Build the new list.
-      const result = [];
-      const added = [], kept = [], regenerated = [];
-      for (const u of candidates) {
-        const prev = byId.get(u.id);
-        if (prev) byId.delete(u.id); // consume; whatever remains is orphaned
-        const key = prev && !args.regenerate && prev.key ? prev.key : genKey();
-        const write = prev ? prev.write !== false : defWrite;
-        result.push({ key, userId: u.id, name: u.name || (prev && prev.name) || "", write });
-        if (!prev) added.push(u.name);
-        else if (args.regenerate) regenerated.push(u.name);
-        else kept.push(u.name);
+      const { users, meId } = await loadUsers();
+      const candidates = users.filter((u) => !u.isGM && u.id !== meId);
+      let targets;
+      if (args.all) targets = candidates;
+      else {
+        const u = resolveUser(candidates, args);
+        if (u.error) return u;
+        targets = [u];
       }
-      const orphans = [...byId.values()];
-      if (!args.prune) result.push(...orphans); // keep unknown entries unless pruning
-
-      // 4) Write back (unless dry run).
-      if (!args.dryRun) {
-        try {
-          await writeFile(envPath, setEnvLine(envText, KEY, JSON.stringify(result)), "utf8");
-        } catch (e) {
-          return { error: `Could not write .env at ${envPath}: ${e.message}` };
-        }
+      const keys = readPlayerKeys();
+      const have = new Set(keys.map((k) => k.userId));
+      const write = args.write !== false;
+      const added = [];
+      for (const u of targets) {
+        if (have.has(u.id)) continue;
+        const entry = { key: genKey(), userId: u.id, name: u.name, write };
+        keys.push(entry);
+        added.push(entry);
+        have.add(u.id);
       }
+      const p = await saveKeys(keys);
+      return { world: worldId(), path: p, addedCount: added.length, added, players: keys };
+    },
+  },
 
+  {
+    name: "remove_player_keys",
+    description:
+      "Remove player key entries from the CONNECTED world's player_keys.json. Target ONE (userId or name) or all:true (clear every entry). Revokes access immediately (no restart). GM-only.",
+    schema: { ...targetSchema },
+    handler: async (args) => {
+      let keys = readPlayerKeys();
+      let removed;
+      if (args.all) {
+        removed = keys;
+        keys = [];
+      } else {
+        const r = indexInKeys(keys, args);
+        if (r.error) return r;
+        removed = [keys[r.i]];
+        keys.splice(r.i, 1);
+      }
+      const p = await saveKeys(keys);
       return {
-        envPath,
-        written: !args.dryRun,
-        restartRequired: !args.dryRun,
-        counts: {
-          total: result.length,
-          added: added.length,
-          kept: kept.length,
-          regenerated: regenerated.length,
-          orphans: orphans.length,
-          pruned: args.prune ? orphans.length : 0,
-        },
-        added, kept, regenerated,
-        orphans: orphans.map((o) => ({ userId: o.userId, name: o.name })),
-        players: result,
-        note: args.dryRun
-          ? "Dry run — .env was NOT modified."
-          : "Wrote BRIDGE_PLAYER_KEYS to .env. RESTART the bridge to load the new keys.",
+        world: worldId(),
+        path: p,
+        removedCount: removed.length,
+        removed: removed.map((r) => ({ userId: r.userId, name: r.name })),
+        players: keys,
+      };
+    },
+  },
+
+  {
+    name: "regenerate_player_keys",
+    description:
+      "Generate a fresh API key for existing player entries in the CONNECTED world's player_keys.json (invalidating the old key). Target ONE (userId or name) or all:true. Takes effect immediately (no restart) — redistribute the new key(s). GM-only. Returns the new keys.",
+    schema: { ...targetSchema },
+    handler: async (args) => {
+      const keys = readPlayerKeys();
+      let targets;
+      if (args.all) targets = keys;
+      else {
+        const r = indexInKeys(keys, args);
+        if (r.error) return r;
+        targets = [keys[r.i]];
+      }
+      if (!targets.length) return { error: "No matching player entries to regenerate." };
+      for (const t of targets) t.key = genKey();
+      const p = await saveKeys(keys);
+      return {
+        world: worldId(),
+        path: p,
+        regenerated: targets.map((t) => ({ userId: t.userId, name: t.name, key: t.key })),
+        players: keys,
+      };
+    },
+  },
+
+  {
+    name: "set_player_write",
+    description:
+      "Toggle write access (whether a player may edit documents they Own; false = read-only) for entries in the CONNECTED world's player_keys.json. Target ONE (userId or name) or all:true. Set write true or false. Takes effect immediately (no restart). GM-only.",
+    schema: {
+      ...targetSchema,
+      write: z.boolean().describe("true = can edit owned docs; false = read-only."),
+    },
+    handler: async (args) => {
+      const keys = readPlayerKeys();
+      let targets;
+      if (args.all) targets = keys;
+      else {
+        const r = indexInKeys(keys, args);
+        if (r.error) return r;
+        targets = [keys[r.i]];
+      }
+      if (!targets.length) return { error: "No matching player entries to update." };
+      for (const t of targets) t.write = args.write;
+      const p = await saveKeys(keys);
+      return {
+        world: worldId(),
+        path: p,
+        write: args.write,
+        updated: targets.map((t) => ({ userId: t.userId, name: t.name, write: t.write })),
+        players: keys,
       };
     },
   },

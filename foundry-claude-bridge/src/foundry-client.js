@@ -1,6 +1,7 @@
 import puppeteer from "puppeteer";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { config } from "./config.js";
 import { log } from "./log.js";
 
@@ -172,6 +173,25 @@ export class FoundryClient {
     log.info(`Connected to world "${info.world}" (system: ${info.system} ${info.systemVersion || ""}) as ${info.user}.`);
     if (!info.isGM) {
       log.warn(`Bot user "${info.user}" is NOT a Gamemaster — writes may be blocked.`);
+    }
+    this._ensurePlayerKeysFile();
+  }
+
+  // Player keys are per-world; ensure this world has a player_keys.json (empty array)
+  // alongside its worldstate on first connect. Path computed inline to avoid an import
+  // cycle with campaign.js.
+  _ensurePlayerKeysFile() {
+    if (!this.world?.id) return;
+    try {
+      const dir = path.join(config.cogm.worldstateRoot, this.world.id);
+      const file = path.join(dir, "player_keys.json");
+      if (!existsSync(file)) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(file, "[]\n");
+        log.info(`Initialized empty player_keys.json for world "${this.world.id}".`);
+      }
+    } catch (e) {
+      log.warn(`Could not initialize player_keys.json: ${e.message}`);
     }
   }
 

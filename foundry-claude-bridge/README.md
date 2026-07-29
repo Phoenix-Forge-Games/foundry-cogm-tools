@@ -58,7 +58,7 @@ Fill in `.env` (see the file's comments for the full list):
 | `FOUNDRY_USER` / `FOUNDRY_PASSWORD` | The GM bot user from step 2 — set `FOUNDRY_USER=Claude`. This exact name **and** password must exist as a Gamemaster user in **every world** on the server (see Prerequisites). |
 | `FOUNDRY_DATA_PATH` | Path to Foundry's user **Data** dir (for asset/file tools). |
 | `BRIDGE_API_KEY` | The **GM key** — long random secret, full access. |
-| `BRIDGE_PLAYER_KEYS` | Optional per-player keys (JSON array; see below). |
+| `BRIDGE_PLAYER_KEYS` | *Legacy/optional.* A global per-player key array. Player keys are now **per-world** (managed via tools; see below) — leave this `[]` unless you want a global fallback. |
 | `OPENAI_API_KEY` | Optional, enables `generate_image`. |
 | `WORLDSTATE_ROOT` / `RECORDINGS_ROOT` / `AUDIT_ROOT` | Co-GM data roots; each is namespaced per campaign as `<root>/<worldId>/…`. Keep `RECORDINGS_ROOT` equal to the recorder's `RECORDINGS_DIR`. |
 
@@ -129,14 +129,25 @@ which the session-recorder then uses to transcribe names accurately.
 ## Access control & safety
 
 - **API-key auth is the gate.** The GM key is unrestricted.
-- **Per-player keys** bind to a Foundry `userId` and are enforced against *that
-  user's* permissions (Observer = read; documents they Own = write); everything
-  else is default-denied. Configure `BRIDGE_PLAYER_KEYS`:
-  ```
-  BRIDGE_PLAYER_KEYS=[{"key":"long-random","userId":"<foundry user id>","name":"Val","write":true}]
-  ```
-  Get user ids from the GM via the `list_users` tool. Player actions are logged
-  (per-campaign audit log) and surfaced to the GM on their next request.
+- **Per-player keys are per-world.** Foundry user ids are world-specific, so each
+  world keeps its own keys in `player_keys.json` next to its worldstate
+  (`<WORLDSTATE_ROOT>/<worldId>/player_keys.json`), auto-created (empty) when the
+  bridge first connects to that world. A request whose key isn't the GM key is
+  matched against the **connected world's** `player_keys.json` (then, as a legacy
+  fallback, the global `.env BRIDGE_PLAYER_KEYS`). Each key binds to a Foundry
+  `userId` and is enforced against *that user's* permissions (Observer = read;
+  documents they Own = write); everything else is default-denied. Player actions
+  are logged (per-campaign audit log) and surfaced to the GM on their next request.
+- **The GM manages keys through Claude** — no file editing, no restart (changes take
+  effect on the next request):
+  - `list_player_keys` — show this world's keys, plus users with no key yet.
+  - `add_player_keys` — add one player (`userId`/`name`) or `all:true`; generates keys.
+  - `remove_player_keys` — revoke one or `all`.
+  - `regenerate_player_keys` — rotate a key for one or `all`.
+  - `set_player_write` — toggle edit access (`write`) for one or `all`.
+
+  Typical flow: spin up a world, add players in Foundry, then in Claude:
+  *"list the players"* → *"add all of them to the bridge"* → hand each player their key.
 - **Two-step delete confirmation** on every `delete_*` tool (preview → token → delete).
 - **Bounded call timeout** so a wedged/busy host fails fast instead of hanging.
 

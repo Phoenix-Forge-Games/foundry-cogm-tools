@@ -1,5 +1,6 @@
 import { foundry } from "./foundry-client.js";
 import { config } from "./config.js";
+import { readPlayerKeys } from "./campaign.js";
 
 // Foundry ownership levels.
 const OBSERVER = 2;
@@ -34,7 +35,11 @@ const PLAYER_RULES = {
 export function resolvePrincipal(token) {
   if (!token) return null;
   if (token === config.bridge.apiKey) return { role: "gm", name: "GM" };
-  const p = (config.bridge.playerKeys || []).find((k) => k.key === token);
+  // Player keys are per-world: match against the CONNECTED world's player_keys.json
+  // first, then fall back to the legacy global .env BRIDGE_PLAYER_KEYS.
+  const p =
+    readPlayerKeys().find((k) => k && k.key === token) ||
+    (config.bridge.playerKeys || []).find((k) => k && k.key === token);
   if (p && p.userId) return { role: "player", userId: p.userId, name: p.name || "player", write: p.write !== false };
   return null;
 }
