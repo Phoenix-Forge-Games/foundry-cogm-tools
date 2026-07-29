@@ -5,7 +5,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { foundry } from "../foundry-client.js";
-import { config } from "../config.js";
 
 /**
  * Player-key management. GM-only (not listed in access.js PLAYER_RULES, so player
