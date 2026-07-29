@@ -38,7 +38,7 @@ path over exposing the port publicly:
 
 GM's Claude config (either transport):
 ```
-claude mcp add foundry --transport http http://<addr>:31414/mcp --header "Authorization: Bearer <REDACTED-OLD-KEY>"
+claude mcp add foundry --transport http http://<addr>:31414/mcp --header "Authorization: Bearer <YOUR_API_KEY>"
 ```
 Or Claude Desktop → Settings → Connectors → Add custom connector → that URL + header.
 

@@ -1,7 +1,7 @@
 {
   "name": "foundry-claude-bridge",
   "version": "0.1.0",
-  "description": "MCP bridge exposing a headless Foundry VTT v13 client to Claude (read/write). Built for the Iron Gods PF2e campaign.",
+  "description": "MCP-over-HTTP bridge exposing a headless Foundry VTT v13 client to Claude (read/write). System-aware: pf2e + dnd5e.",
   "type": "module",
   "main": "src/index.js",
   "scripts": {

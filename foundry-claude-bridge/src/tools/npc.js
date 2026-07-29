@@ -130,14 +130,14 @@ export const npcTools = [
   {
     name: "create_actor",
     description:
-      "Create an actor from scratch. Provide name, type (npc default), optional img/tokenImg, folder name (created if missing), and PF2e system data + items. For mechanically-correct creatures, prefer clone_actor instead.",
+      "Create an actor from scratch. Provide name, type (npc default), optional img/tokenImg, folder name (created if missing), and the game system's data + items. For mechanically-correct creatures, prefer clone_actor instead.",
     schema: {
       name: z.string(),
       type: z.string().optional().describe("npc (default), character, loot, hazard, vehicle, familiar."),
       img: z.string().optional().describe("Portrait path, e.g. from generate_image."),
       tokenImg: z.string().optional().describe("Token image path (defaults to img)."),
       folder: z.string().optional(),
-      system: z.record(z.any()).optional().describe("PF2e system data object."),
+      system: z.record(z.any()).optional().describe("Game-system data object."),
       items: z.array(z.record(z.any())).optional().describe("Embedded items (attacks, actions, gear)."),
     },
     handler: (args) =>
@@ -221,11 +221,11 @@ export const npcTools = [
   {
     name: "add_actor_items",
     description:
-      "Add embedded items (gear, loot, coins, etc.) to an existing actor by id or name. items: array of PF2e item data objects (each needs name + type). For coins, use type 'treasure' with system.price.value.",
+      "Add embedded items (gear, loot, coins, etc.) to an existing actor by id or name. items: array of the game system's item data objects (each needs name + type).",
     schema: {
       id: z.string().optional(),
       name: z.string().optional(),
-      items: z.array(z.record(z.any())).describe("PF2e item data objects."),
+      items: z.array(z.record(z.any())).describe("Game-system item data objects."),
     },
     handler: (args) =>
       foundry.run(
@@ -244,7 +244,7 @@ export const npcTools = [
   {
     name: "update_actor_item",
     description:
-      "Update fields on an embedded item of an actor (by item id or name) — e.g. set img, runes, quantity. `data` is a dot-path object like {\"img\":\"assets/x.png\"} or {\"system.runes.potency\":1}.",
+      "Update fields on an embedded item of an actor (by item id or name) — e.g. set img or quantity. `data` is a dot-path object like {\"img\":\"assets/x.png\"} or {\"system.quantity\":3}.",
     schema: {
       actorId: z.string().optional(),
       actorName: z.string().optional(),

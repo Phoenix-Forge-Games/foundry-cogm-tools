@@ -9,7 +9,7 @@ export const settingTools = [
   {
     name: "list_settings",
     description:
-      "List registered world-scope settings (namespace, key, current value). Optional namespace filter, e.g. 'pf2e' or 'core'.",
+      "List registered world-scope settings (namespace, key, current value). Optional namespace filter, e.g. 'core' or a system/module id.",
     schema: {
       namespace: z.string().optional(),
       limit: z.number().int().positive().max(500).optional(),
@@ -38,7 +38,7 @@ export const settingTools = [
     name: "get_setting",
     description: "Get a single world setting value by namespace and key.",
     schema: {
-      namespace: z.string().describe("e.g. 'pf2e', 'core', or a module id."),
+      namespace: z.string().describe("e.g. 'core', the game system id, or a module id."),
       key: z.string(),
     },
     handler: (args) =>

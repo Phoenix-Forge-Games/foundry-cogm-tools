@@ -1,7 +1,7 @@
 {
   "name": "session-recorder",
   "version": "0.1.0",
-  "description": "Discord multi-track voice recorder for D&D sessions → transcription → recaps (Iron Gods).",
+  "description": "Discord multi-track voice recorder for tabletop RPG sessions → transcription → recaps.",
   "type": "module",
   "main": "src/index.js",
   "scripts": {
