@@ -29,6 +29,8 @@ Once the bridge is connected you talk to your world in plain language — Claude
 
 ![A Foundry journal page headed "Arodus 15–16, 4714 AR — Session 38: How Ahme Flew the Coop, and the Day I Sprouted Wings," written first-person in Caspian's voice and set in a custom serif font.](docs/images/ballad-session-38.png)
 
+> **Every word of that was derived from the session recording — nothing was hand-typed.** The [recorder](session-recorder/) captured the Discord voice channel, Deepgram transcribed it into a speaker-labeled transcript, and Claude read that transcript (alongside the live world) to write the recap and the journal page. No notes, no summary fed in — just what actually happened at the table.
+
 It also updates the living worldstate, builds NPCs, runs the combat tracker, generates art, or just answers "what's the party carrying?" — all against the live game.
 
 ## Feature highlights
