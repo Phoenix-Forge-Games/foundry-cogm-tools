@@ -10,8 +10,8 @@
     <AssemblyName>CoGMLauncher</AssemblyName>
     <RootNamespace>CoGMLauncher</RootNamespace>
     <ApplicationTitle>Foundry - Claude Co-GM Control</ApplicationTitle>
-    <Version>1.4.1</Version>
-    <AssemblyVersion>1.4.1.0</AssemblyVersion>
+    <Version>1.5.0</Version>
+    <AssemblyVersion>1.5.0.0</AssemblyVersion>
   </PropertyGroup>
 
   <ItemGroup>

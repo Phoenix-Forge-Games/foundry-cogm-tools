@@ -19,11 +19,26 @@ jobs:
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path publish/* -DestinationPath CoGMLauncher-win-x64.zip -Force
+      - name: Cull old build artifacts
+        continue-on-error: true   # never let cleanup fail the build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Delete previous build artifacts so the Actions storage quota can't fill up.
+          # (The real distribution is the tagged Release; these zips are just CI output.)
+          $ids = gh api "repos/${{ github.repository }}/actions/artifacts" --paginate -q '.artifacts[] | select(.name=="CoGMLauncher-win-x64") | .id'
+          foreach ($id in $ids) {
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+            Write-Host "Deleted old artifact $id"
+          }
       - name: Upload build artifact
+        continue-on-error: true   # a full Actions artifact quota must never block the Release step
         uses: actions/upload-artifact@v4
         with:
           name: CoGMLauncher-win-x64
           path: CoGMLauncher-win-x64.zip
+          retention-days: 1        # disposable per-commit CI build; tagged Releases are the real distribution
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
