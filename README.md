@@ -16,14 +16,20 @@ Turn Claude into a **Co-GM** for your FoundryVTT **v13** game: live read/write a
 
 ## What you can do with it
 
-Once the bridge is connected you talk to your world in plain language. A real example:
+Once the bridge is connected you talk to your world in plain language — Claude reads the live world, the session transcripts, and the shared worldstate to answer in context, and writes results back into Foundry.
 
-> **You:** "Give me a recap of last session from Caspian's point of view — and tell it how only he could."
+**Example — a session recap in a character's voice.** A real prompt and Claude's actual reply (trimmed):
+
+> **Prompt:** "Give me a session recap, from Caspian's point of view, and tell it how only Cas could."
 >
-> **Claude** *(reads the latest transcript + worldstate through the bridge, then writes it in character):*
-> *"Ahem. Right then — pull up a stool, and mind me pint. Somebody, and I have me suspicions, put ol' Cas at the helm of a chapel-sized barge… and down in the boiler we found a fire elemental chained up as fuel. I'll not have a slave stokin' our furnace, so I talked her round. Buy the next round and I'll tell ye where it went."*
+> **Claude** *(pulls the latest transcript + worldstate via the bridge, then tells it in character):*
+> "*Ahem. Right then — pull up a stool, and I'll tell ye how the last leg went. From the only mouth worth hearin' it from, naturally. … Somebody — and I have me suspicions — put* me *at the* **helm** *of our great iron barge. … Down in the boiler … a livin' fire elemental, chained in iron and worked like a slave to turn our wheel. And* this*, friend — this is where your boy earns his supper. Not with a blade. Never with a blade. I put me hands out, and I* talked *to her.* **Valacra,** *she calls herself. The* **Banked Fury.** *… So that's us: docked at Hajoth Hakados, boat near-enough legal, a freed fury purrin' away in our belly, and every one of these beautiful lunatics still breathin'. Now — whose round is it?*"
 
-…and it can write that straight into a journal, update the living worldstate, build NPCs, run the combat tracker, generate art, or answer "what's the party carrying?" — all against the live game.
+**…and it keeps an ongoing in-character journal in Foundry.** Ask once and Claude writes each recap back into your world as a styled journal page. Here's a real one — *The Ballad of Cas Fenwick* — rendered live in Foundry:
+
+![A Foundry journal page headed "Arodus 15–16, 4714 AR — Session 38: How Ahme Flew the Coop, and the Day I Sprouted Wings," written first-person in Caspian's voice and set in a custom serif font.](docs/images/ballad-session-38.png)
+
+It also updates the living worldstate, builds NPCs, runs the combat tracker, generates art, or just answers "what's the party carrying?" — all against the live game.
 
 ## Feature highlights
 
