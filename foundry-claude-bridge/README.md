@@ -1,32 +1,38 @@
 # Foundry ↔ Claude Bridge
 
-An MCP server that gives Claude (Desktop or Code) read/write access to a live
-Foundry VTT **v13** world — built for the *Iron Gods* PF2e campaign. Part of the
-[Foundry Co-GM Tools](../README.md) suite (see the root README for the full
-feature list).
+An MCP server that gives Claude (Desktop or Code) live read/write access to a
+FoundryVTT **v13** world. Part of the [Foundry Co-GM Tools](../README.md) suite.
+
+**System-aware:** it detects the world's game system and adapts. **Pathfinder 2e**
+and **D&D 5e** are first-class; other systems get every system-neutral tool and
+degrade gracefully for the rest. **Multi-campaign:** worldstate, transcripts, and
+audit logs are namespaced by the connected world's id automatically.
 
 ## How it works
 
 ```
-Claude (Desktop/Code)
-   │  MCP over HTTP + API key (Bearer)
+Claude (Desktop / Code)
+   │  MCP over HTTP + Bearer API key
    ▼
 Bridge service (this project, Node)
    │  drives a headless Chromium logged in as a GM bot user
    ▼
-Foundry v13 server (headless, localhost:30000)
+Foundry v13 server  (must be running, with a world loaded)
 ```
 
-The bridge runs its own automated, headless Foundry client. No human browser
-needs to stay open. Everything Claude reads/writes goes through the live `game`
-object inside that client, so it behaves exactly like a real GM session.
+The bridge runs its own headless Foundry client — no human browser needs to stay
+open. Everything goes through the live `game` object, so it behaves like a real
+GM session.
 
 ## Prerequisites
 
-1. **Node.js 18+** on the machine (`node --version`).
-2. A dedicated **Foundry user** with the **Gamemaster** role — e.g. named
-   `Claude` — with a password. (Create it in User Management; easy to revoke.)
-3. The world (`The Iron Gods`) launched on the server.
+1. **Node.js 18+** (`node --version`).
+2. A dedicated **Foundry user with the Gamemaster role** — e.g. named `Claude`,
+   with a password. Create it in Foundry: **Game Settings → Manage Users → Create
+   User → role Gamemaster → set a password**. (Easy to revoke later.)
+3. **Foundry must be running AND a world loaded** before the bridge can connect.
+   The bridge logs in and joins the *currently active world*; if Foundry is on the
+   setup screen with no world launched, there's nothing to join.
 
 ## Setup
 
@@ -36,28 +42,28 @@ npm install                 # installs deps incl. Chromium for Puppeteer
 cp .env.example .env        # then edit .env
 ```
 
-Key `.env` settings:
+Fill in `.env` (see the file's comments for the full list):
 
-- `FOUNDRY_USER` / `FOUNDRY_PASSWORD` — the bot GM user.
-- `BRIDGE_API_KEY` — the **GM** key: a long random secret with full access.
-- `BRIDGE_PLAYER_KEYS` — optional JSON array of **player** keys, each scoped to a
-  Foundry user (see [Access control](#access-control--safety)). Leave as `[]` for none.
-- `AUDIT_LOG` — file that player actions are appended to.
-- `OPENAI_API_KEY` — optional, enables `generate_image`.
-- `WORLDSTATE_PATH` / `RECORDINGS_PATH` — the shared `Worldstate.md` and the
-  session-recorder's transcript folder (for the Co-GM tools).
-- Optional tuning: `FOUNDRY_CALL_TIMEOUT_MS` (default 45000) and
-  `FOUNDRY_READY_TIMEOUT_MS` (default 10000) bound each call to the live page so a
-  busy/unresponsive host fails fast instead of hanging.
+| Var | What |
+|---|---|
+| `FOUNDRY_URL` | Your Foundry server URL (e.g. `http://localhost:30000`). |
+| `FOUNDRY_USER` / `FOUNDRY_PASSWORD` | The GM bot user from step 2. |
+| `FOUNDRY_WORLD_TITLE` | Optional sanity check; blank = accept whatever world is loaded. |
+| `FOUNDRY_DATA_PATH` | Path to Foundry's user **Data** dir (for asset/file tools). |
+| `BRIDGE_API_KEY` | The **GM key** — long random secret, full access. |
+| `BRIDGE_PLAYER_KEYS` | Optional per-player keys (JSON array; see below). |
+| `OPENAI_API_KEY` | Optional, enables `generate_image`. |
+| `WORLDSTATE_ROOT` / `RECORDINGS_ROOT` / `AUDIT_ROOT` | Co-GM data roots; each is namespaced per campaign as `<root>/<worldId>/…`. Keep `RECORDINGS_ROOT` equal to the recorder's `RECORDINGS_DIR`. |
 
-### 1. Verify the Foundry login works
+### 1. Verify the Foundry login
 
 ```bash
 npm run login-check
 ```
 
-If login is flaky, set `HEADFUL=true` in `.env` and rerun to watch it.
-Expected output: world title, system, `isGM: true`, and document counts.
+With Foundry running + a world loaded, this prints the world title, game system,
+`isGM: true`, and document counts. If login is flaky, set `HEADFUL=true` and rerun
+to watch the browser.
 
 ### 2. Start the bridge
 
@@ -65,64 +71,68 @@ Expected output: world title, system, `isGM: true`, and document counts.
 npm start          # or: npm run dev  (auto-restart on change)
 ```
 
-It prints the URL and the number of GM/player keys loaded.
+It prints the URL and how many GM/player keys loaded.
 
 ## Connecting Claude
 
-Point Claude Desktop/Code at the MCP server:
+Point Claude at the MCP server:
+- **URL:** `http://<machine-ip>:31414/mcp` (`localhost` on the host)
+- **Auth:** `Authorization: Bearer <key>`
 
-- **URL:** `http://<machine-ip>:31414/mcp` (use `localhost` on the host machine)
-- **Auth header:** `Authorization: Bearer <key>`
+**Claude Code:**
+```bash
+claude mcp add --transport http foundry http://<host>:31414/mcp --header "Authorization: Bearer <BRIDGE_API_KEY>"
+```
+(Use `--scope user` to make it available in every session/folder.)
 
-The **GM** uses `BRIDGE_API_KEY`. **Players** each get their own key from
-`BRIDGE_PLAYER_KEYS`. For Claude Desktop, the reliable config is via `mcp-remote`:
-
+**Claude Desktop** (via `mcp-remote`, needs Node):
 ```json
 {
   "mcpServers": {
-    "iron-gods": {
+    "foundry": {
       "command": "npx",
       "args": ["-y", "mcp-remote", "http://<host>:31414/mcp",
-               "--header", "Authorization: Bearer <key>"]
+               "--header", "Authorization: Bearer <BRIDGE_API_KEY>"]
     }
   }
 }
 ```
 
-Reaching it off-LAN needs the port forwarded / a tunnel.
+The **GM** uses `BRIDGE_API_KEY`. **Players** each get their own key (below). Off-LAN
+access needs the port forwarded or a tunnel.
 
-## Tools
+## Supported systems & multi-campaign
 
-~90 tools across: **world/system**, **actors & tokens**, **items & compendia**
-(incl. read-only `search_compendium`), **journals** (text + image pages,
-`copy_journal_page`), **scenes/maps & walls**, **combat**, **playlists**,
-**roll tables**, **macros**, **folders & assets** (incl. `upload_asset`),
-**image generation**, **dice history**, **ownership**, and the **Co-GM
-worldstate / transcripts**. See the [root README](../README.md#features) for the
-grouped feature list.
+- `get_world_info` reports the detected `system` (e.g. `pf2e`, `dnd5e`). Actor/item/
+  currency/dice tools read the right fields for that system; D&D 5e also has
+  `dnd5e_spell_slots` / `dnd5e_encounter_xp` / `dnd5e_award_xp`.
+- Co-GM data is per world: `get_worldstate`, transcripts, and the audit log all
+  scope to whatever world is loaded. Switch worlds and the bridge tracks the new
+  one automatically. (A legacy single-file/flat layout is read as a fallback.)
+
+## Keyterms for the recorder
+
+`build_keyterms` reviews the current world's proper nouns and (with `write:true`)
+saves a Deepgram-budgeted `keyterms.txt` into that campaign's recordings folder,
+which the session-recorder then uses to transcribe names accurately.
 
 ## Access control & safety
 
 - **API-key auth is the gate.** The GM key is unrestricted.
-- **Per-player keys are scoped to Foundry permissions.** A player key binds to a
-  Foundry `userId`; reads are limited to documents that user can observe, writes
-  to documents they Own — everything else is default-denied. Populate
-  `BRIDGE_PLAYER_KEYS`, e.g.:
+- **Per-player keys** bind to a Foundry `userId` and are enforced against *that
+  user's* permissions (Observer = read; documents they Own = write); everything
+  else is default-denied. Configure `BRIDGE_PLAYER_KEYS`:
   ```
   BRIDGE_PLAYER_KEYS=[{"key":"long-random","userId":"<foundry user id>","name":"Val","write":true}]
   ```
-  Get user ids from the GM via the `list_users` tool.
-- **Audit trail.** Every player action is logged to `AUDIT_LOG` and surfaced to
-  the GM's Claude on the GM's next request.
-- **Two-step delete confirmation.** Destructive tools (`delete_*`) return a
-  preview + one-time token on the first call and only delete when called again
-  with that token.
-- **Call timeout.** A wedged/busy host fails fast rather than hanging.
+  Get user ids from the GM via the `list_users` tool. Player actions are logged
+  (per-campaign audit log) and surfaced to the GM on their next request.
+- **Two-step delete confirmation** on every `delete_*` tool (preview → token → delete).
+- **Bounded call timeout** so a wedged/busy host fails fast instead of hanging.
 
 ## Security notes
-
-- Treat exposing the port as exposing GM control of the world — keep keys long
-  and secret, and share player keys privately.
+- Treat exposing the port as exposing GM control of the world — keep keys long and
+  secret, and share player keys privately.
 - The bot user's GM role bounds what the bridge can do inside Foundry.
-- `update_actor` (and similar low-level update tools) are GM escape hatches;
-  prefer the specific tools for routine work.
+- `update_actor` / `update_item` are unguarded escape hatches; prefer the specific
+  tools for routine work.

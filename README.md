@@ -1,73 +1,52 @@
 # Foundry Co-GM Tools
 
-Tooling that turns Claude into a **Co-GM** for a Pathfinder 2e *Iron Gods* game running on FoundryVTT **v13** — live world access, session recording + transcription, a shared living campaign worldstate, and per-player access scoped to each player's Foundry permissions.
+Turn Claude into a **Co-GM** for your FoundryVTT **v13** game: live read/write access to your world, Discord session recording + transcription, a shared living campaign worldstate, and per-player access scoped to each player's Foundry permissions.
+
+**System-agnostic.** The tools auto-detect the loaded world's game system. **Pathfinder 2e** and **D&D 5e** are first-class (correct actor / item / currency / dice handling, plus 5e extras); other systems still get every system-neutral tool and degrade gracefully for the rest.
+
+**Multi-campaign.** Worldstate, transcripts, and audit logs are namespaced by the loaded world's id, so one server hosting several campaigns keeps their data separate automatically — no manual tagging.
 
 ## Components
 
-### `foundry-claude-bridge/` — the MCP bridge
-An **MCP-over-HTTP** server that drives a headless Foundry client (Puppeteer, logged in as a GM bot user) and exposes the live `game` object to Claude (Desktop / Code). ~90 tools, Bearer-key gated, with per-player scoping and an audit trail.
+| Folder | What it is |
+|---|---|
+| [`foundry-claude-bridge/`](foundry-claude-bridge/) | MCP-over-HTTP server driving a headless Foundry client — exposes ~90 tools to Claude (Desktop / Code). API-key gated, with per-player scoping and an audit trail. |
+| [`session-recorder/`](session-recorder/) | Discord bot that multi-track records the voice session and transcribes it (Deepgram Nova-3) into a speaker-labeled transcript, filed per-campaign. |
+| [`CoGMLauncher/`](CoGMLauncher/) | Windows WPF control panel to install / configure / run and self-update the bridge and recorder. |
 
-### `session-recorder/` — Discord recorder + transcriber
-A Discord bot that **multi-track records** the voice session, then **transcribes** it (Deepgram Nova-3 with a campaign keyterm glossary) into a speaker-labeled transcript. Audio is deleted after transcription; the transcript is the permanent archive.
+## What you can do with it
 
-### `CoGMLauncher/` — Windows control panel
-A dark-themed **WPF** app to install, configure, start/stop, and self-update the bridge and recorder — with per-app consoles, validated settings, and timestamped logs.
+Once the bridge is connected you talk to your world in plain language. A real example:
 
-## Features
+> **You:** "Give me a recap of last session from Caspian's point of view — and tell it how only he could."
+>
+> **Claude** *(reads the latest transcript + worldstate through the bridge, then writes it in character):*
+> *"Ahem. Right then — pull up a stool, and mind me pint. Somebody, and I have me suspicions, put ol' Cas at the helm of a chapel-sized barge… and down in the boiler we found a fire elemental chained up as fuel. I'll not have a slave stokin' our furnace, so I talked her round. Buy the next round and I'll tell ye where it went."*
 
-### Live Foundry access (bridge tools)
-Roughly 90 MCP tools, grouped by area:
+…and it can write that straight into a journal, update the living worldstate, build NPCs, run the combat tracker, generate art, or answer "what's the party carrying?" — all against the live game.
 
-- **World & system** — health/overview, connected users, world settings (read/write), proper-noun glossary export.
-- **Actors & tokens** — list / read / create / clone / update / delete actors; set HP; portrait & token art; embedded items, currency, and granting items from the world or compendia; place/remove tokens; roll & set initiative.
-- **Items & compendia** — CRUD for world items; bulk icon matching by name; **read-only compendium search** (name → UUID / pack / type, no side effects).
-- **Journals** — list / read / full-text search; create entries; append or edit pages as **text *or* image**; **copy any page type (text / image / video / PDF) between entries**; delete pages or whole entries.
-- **Scenes & maps** — list / read / create / update / delete / activate; place & clear tokens; add & clear walls.
-- **Combat** — create / read / advance encounters; set initiative.
-- **Playlists & audio** — full CRUD plus live play/stop (connected players hear it).
-- **Roll tables** — full CRUD plus draw.
-- **Macros** — full CRUD plus execute.
-- **Organization & assets** — real nested folders (create / list / move / delete); list Data files; **upload files into Foundry Data** (chunked, for audio/handouts/etc.); scan asset references and move-and-relink.
-- **Art** — OpenAI `gpt-image-1` generation saved straight into Foundry's `Data/Assets`.
-- **Dice** — recent roll history.
-- **Ownership** — set a document's visibility/permissions, per player.
+## Feature highlights
 
-### Co-GM worldstate & recaps
-- A living **`Worldstate.md`** shared source of truth — read, rewrite, or append session-log entries.
-- Read and full-text-search session **transcripts**; list recorded sessions. Feeds recap generation.
+**Bridge tools (~90), grouped:**
+- **World / system** — health + system detection, users, world settings, proper-noun glossary, `build_keyterms`.
+- **Actors & tokens** — list / read / create / clone / update / delete; HP; portrait & token art; embedded items, currency, granting from world/compendia; place tokens; initiative. *(Reads adapt per game system.)*
+- **Items & compendia** — CRUD + bulk icon matching + read-only `search_compendium` (name → UUID).
+- **Journals** — list / read / full-text search; create; text **and image** pages; `copy_journal_page` (any page type); delete.
+- **Scenes / maps** — CRUD + activate; tokens; walls.
+- **Combat, playlists, roll tables, macros** — full CRUD + the natural action verbs (advance combat, play/stop audio, draw table, execute macro).
+- **Organization & files** — nested folders, asset listing, `upload_asset`, asset-reference scan + move-and-relink, OpenAI image generation, dice history, per-document ownership.
+- **D&D 5e extras** — spell slots, encounter XP, award XP.
+- **Co-GM** — living `Worldstate.md` + session transcript read/search, scoped per campaign.
 
-### Access control & safety
-- **Bearer API-key auth** — the GM key has full, unrestricted access.
-- **Per-player keys scoped to Foundry permissions** — a player key binds to a Foundry user and is enforced against *that user's* ownership (Observer = read; documents they Own = write); everything else is default-denied.
-- **Audit trail** — every player action is logged and surfaced to the GM's Claude on the GM's next request.
-- **Two-step delete confirmation** on every destructive tool (preview → one-time token → delete).
-- **Bounded call timeout** — a busy/unresponsive host fails fast with a clear message instead of hanging until the client times out.
+**Access & safety:** Bearer API key (GM = full); per-player keys scoped to each Foundry user's own permissions (Observer = read, Owned = write), default-deny, with an audit trail surfaced to the GM; two-step confirmation on every delete; a bounded call timeout so a busy host fails fast instead of hanging.
 
-### Session recorder
-- Discord multi-track voice capture.
-- Deepgram Nova-3 transcription with a campaign keyterm glossary; speaker-labeled output.
-- Audio discarded after transcription; the transcript is retained as the archive.
+## Setup — do it in this order
 
-### Launcher (Windows)
-- One-click install / start / stop / configure for the bridge and recorder as child processes.
-- Per-app consoles, popout settings with validation and save-state, timestamped per-run logs, and self-update from GitHub releases.
-
-## Setup
-
-- **Node components** (`foundry-claude-bridge/`, `session-recorder/`): `npm install`, copy `.env.example` → `.env`, fill in keys, then `npm start`. See [`foundry-claude-bridge/README.md`](foundry-claude-bridge/README.md) for bridge specifics.
-- **Launcher**: `dotnet build -c Release` (or grab a release build / let it self-update).
-
-## Connecting Claude
-
-Point Claude Desktop/Code at the bridge:
-
-- **URL:** `http://<host>:31414/mcp`
-- **Auth:** `Authorization: Bearer <your key>`
-
-The GM uses the full `BRIDGE_API_KEY`; players get individual keys from `BRIDGE_PLAYER_KEYS`, each scoped to their own Foundry user.
+1. **Bridge** (the core) → [`foundry-claude-bridge/README.md`](foundry-claude-bridge/README.md)
+2. **Recorder** (optional, for transcripts/recaps) → [`session-recorder/README.md`](session-recorder/README.md)
+3. **Launcher** (optional, runs both from one window) → [`CoGMLauncher/README.md`](CoGMLauncher/README.md)
 
 ## Notes
-
-- Requires **Node 18+** (recorder voice needs 22+) and **.NET 8** for the launcher; targets **Foundry VTT v13**.
-- Secrets live in `.env` (gitignored) — never committed.
+- Requires **Node 18+** (recorder voice: a current LTS like 22 recommended) and **.NET 8** for the launcher; targets **Foundry VTT v13**.
+- Secrets live in `.env` (gitignored) — never commit them.
 - Destructive operations are gated behind two-step confirmation; player writes are audited.

@@ -1,6 +1,6 @@
 # Session Recorder
 
-A Discord bot that records your D&D voice session and turns it into a
+A Discord bot that records your tabletop voice session and turns it into a
 speaker-labeled, timestamped transcript. Part of the
 [Foundry Co-GM Tools](../README.md) suite — the transcript it writes is what the
 bridge's Co-GM tools (`list_sessions` / `get_transcript` / `search_transcripts`)
@@ -18,100 +18,105 @@ per-utterance WAV files  ──►  Deepgram Nova-3 (+ keyterm glossary)
 manifest.json                merged, speaker-labeled transcript.txt / .json
 ```
 
-Each speaker's audio is captured as separate per-utterance WAV files (Discord's
-native 48 kHz stereo PCM). On stop, the bot writes a `manifest.json` and — if
-enabled — transcribes every utterance through Deepgram, merges them in
-chronological order, and (by default) deletes the audio, keeping only the
-transcript.
+Each speaker is captured as separate per-utterance WAVs (Discord's native 48 kHz
+stereo PCM). On stop it writes a `manifest.json` and — if enabled — transcribes
+every utterance through Deepgram, merges them in order, and (by default) deletes
+the audio, keeping only the transcript.
 
 ## Commands
 
 Two **flat** slash commands (registered per guild on startup):
-
 - `/session-start` — start recording your **current** voice channel.
 - `/session-stop` — stop, write the manifest, and auto-transcribe.
 
-> These are intentionally flat, not `/session start|stop` subcommands —
-> subcommands broke the voice connection on this stack; flat commands are the
-> known-good form. Don't "tidy" them back into subcommands.
+> Intentionally flat, not `/session start|stop` subcommands — subcommands broke
+> the voice connection on this stack. Don't "tidy" them back into subcommands.
 
 ## Prerequisites
 
-1. **Node.js 18+** (a current LTS such as 22 is recommended — voice has been most
-   stable on 22/24).
-2. A **Discord bot** (Developer Portal): a bot token, and the **Server Members
-   Intent** enabled (the bot uses the Guilds, GuildVoiceStates, and GuildMembers
-   intents). Invite it to your server with permission to join/listen in voice.
-3. A **Deepgram API key** for transcription (recording works without it; only the
-   transcribe step needs it).
-4. A host whose network passes **Discord voice UDP** — see
-   [Deployment](#deployment).
+1. **Node.js 18+** (a current LTS such as 22 recommended — voice is most stable there).
+2. A **Discord bot:**
+   - [Discord Developer Portal](https://discord.com/developers/applications) → **New Application**.
+   - **Bot** tab → **Reset Token** → copy it (this is `DISCORD_BOT_TOKEN`).
+   - Under **Privileged Gateway Intents**, enable **Server Members Intent**.
+   - **OAuth2 → URL Generator**: scopes `bot` + `applications.commands`; bot
+     permissions **View Channels**, **Connect**, **Speak**. Open the generated URL
+     to invite the bot to your server.
+3. A **Deepgram API key** ([deepgram.com](https://deepgram.com)) for transcription.
+   Recording works without it; only the transcribe step needs it.
+4. A host whose network passes **Discord voice UDP** — see [Deployment](#deployment).
 
 ## Setup
 
 ```bash
 cd session-recorder
-npm install                 # builds/uses opusscript for Opus decode
+npm install
 cp .env.example .env        # then edit .env
 npm start
 ```
+
+`.env` (see the file for comments):
+- `DISCORD_BOT_TOKEN` — **required**.
+- `DEEPGRAM_API_KEY` — for transcription.
+- `FOUNDRY_BRIDGE_URL` / `FOUNDRY_BRIDGE_API_KEY` — your bridge; used at
+  `/session-start` to auto-detect the loaded campaign (world) so recordings file
+  under the right one.
+- `RECORDINGS_DIR` — recordings root; keep it equal to the bridge's
+  `RECORDINGS_ROOT`.
+- `AUTO_TRANSCRIBE` (default true), `KEEP_AUDIO` (default false).
 
 Expect: a dependency report → `Logged in as <bot name>` → `Ready. Join a voice
 channel, then run /session-start.`
 
 ## Usage
 
-1. Join the game voice channel in Discord.
-2. Run **`/session-start`** — the bot joins and records (`🔴 Recording …`).
-3. Play your session.
-4. Run **`/session-stop`** — it saves, then auto-transcribes and reports a
-   per-speaker utterance count and the transcript line count.
+1. Join the game voice channel. 2. `/session-start` (bot joins, `🔴 Recording`).
+3. Play. 4. `/session-stop` — it saves, auto-transcribes, and reports per-speaker
+utterance counts + the transcript line count.
 
-Everything lands in `recordings/session-<timestamp>/`:
+**Per-campaign routing:** on `/session-start` the recorder asks the bridge which
+world is loaded and files the session under `RECORDINGS_DIR/<worldId>/session-…/`,
+so each campaign's recordings stay separate and the bridge finds them in that
+world. (If the bridge is unreachable it falls back to `unknown-world/`.)
 
-- per-utterance `*.wav` (deleted after a successful transcription unless `KEEP_AUDIO=true`)
-- `manifest.json` — channel, start time, duration, speakers, utterance offsets
-- `transcript.txt` — `[m:ss] Speaker: line …`
-- `transcript.json` — structured utterances
+Each session folder gets: per-utterance `*.wav` (deleted after a successful
+transcription unless `KEEP_AUDIO=true`), `manifest.json`, `transcript.txt`
+(`[m:ss] Speaker: line`), and `transcript.json`.
 
 ## Transcription
 
-Auto-runs on `/session-stop` (when `AUTO_TRANSCRIBE=true` and a Deepgram key is
-set). To (re)run manually against a session folder:
+Auto-runs on stop (when `AUTO_TRANSCRIBE=true` + a Deepgram key is set). Re-run
+manually:
 
 ```bash
-npm run transcribe                 # newest session under recordings/
+npm run transcribe                 # newest session
 npm run transcribe -- <sessionDir> # a specific folder
 ```
 
-Deepgram **Nova-3** is used with `smart_format`, `punctuate`, and per-utterance
-timing. The campaign **keyterm glossary** in `keyterms.txt` (proper nouns, one per
-line, most-valuable first) is applied to improve name accuracy; it's auto-budgeted
-to stay under Deepgram's keyterm token cap.
+Deepgram **Nova-3** is used with smart-format, punctuation, and per-utterance
+timing. A **keyterm glossary** biases it toward your campaign's names: drop a
+`keyterms.txt` (one proper noun per line) here as a manual fallback, or — better —
+run the bridge's **`build_keyterms`** tool (`write:true`) to auto-generate a
+Deepgram-budgeted list into the campaign's recordings folder, which the recorder
+uses automatically. Deepgram caps keyterms at ~500 sub-word tokens, so the list
+is budgeted to fit.
 
-## `.env` reference
+## Cost
 
-- `DISCORD_BOT_TOKEN` — **required**, the bot token.
-- `DEEPGRAM_API_KEY` — needed for transcription.
-- `RECORDINGS_DIR` — where per-session folders are written. Use an **absolute
-  path** and keep it in sync with the bridge's `RECORDINGS_PATH` so the bridge can
-  read the transcripts (e.g. `C:\FoundryVTT\co-gm\recordings`).
-- `AUTO_TRANSCRIBE` — transcribe automatically on stop (default `true`).
-- `KEEP_AUDIO` — keep the WAVs after transcription (default `false` = delete them).
-- `FOUNDRY_BRIDGE_URL` / `FOUNDRY_BRIDGE_API_KEY` — optional, for glossary/recap
-  integration with the bridge.
+Deepgram Pay-as-you-go, real usage from this project: a **$200.00** credit went to
+**$194.74** across **3 recorded sessions** → **$5.26 total, ~$1.75 per session**.
+Multi-track billing counts each speaker's audio-minutes, so even a long table of
+talkers lands under two dollars a night.
 
 ## Deployment
 
-The bot must run on a machine whose network passes **Discord voice UDP**. The dev
-gaming PC's leftover VPN filter drivers (ExpressVPN, Cisco AnyConnect) block it, so
-it runs on the Foundry box (`.91`). See [`DEPLOY.md`](DEPLOY.md) for the copy/run
-steps.
+The bot must run where **Discord voice UDP** works — leftover VPN filter drivers
+(ExpressVPN, Cisco AnyConnect) can block it. See [`DEPLOY.md`](DEPLOY.md) for the
+copy/run steps.
 
 ## Notes
-
-- Headless is fine — no display, audio hardware, or ffmpeg needed; the bot writes
-  WAV directly and only makes **outbound** connections (no inbound ports).
-- `node_modules/` should be rebuilt on the host it runs on (native Opus decode).
-- Recording needs neither the bridge nor Deepgram; those only matter at the
+- Headless is fine — no display, audio hardware, or ffmpeg; the bot writes WAV
+  directly and makes only **outbound** connections (no inbound ports).
+- Rebuild `node_modules/` on the host it runs on (native Opus decode).
+- Recording needs neither the bridge nor Deepgram; those matter only at the
   transcription/recap step.
