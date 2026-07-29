@@ -4,7 +4,7 @@ Turn Claude into a **Co-GM** for your FoundryVTT **v13** game: live read/write a
 
 **System-agnostic.** The tools auto-detect the loaded world's game system. **Pathfinder 2e** and **D&D 5e** are first-class (correct actor / item / currency / dice handling, plus 5e extras); other systems still get every system-neutral tool and degrade gracefully for the rest.
 
-**Multi-campaign.** Worldstate, transcripts, and audit logs are namespaced by the loaded world's id, so one server hosting several campaigns keeps their data separate automatically — no manual tagging.
+**Multi-campaign.** Worldstate, transcripts, and audit logs are namespaced by the loaded world's id, so one server hosting several campaigns keeps their data separate automatically — no manual tagging. (One setup requirement: each world needs the same `Claude` GM user with the same password — see the [bridge setup](foundry-claude-bridge/README.md#prerequisites).)
 
 ## Components
 

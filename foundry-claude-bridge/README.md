@@ -27,9 +27,17 @@ GM session.
 ## Prerequisites
 
 1. **Node.js 18+** (`node --version`).
-2. A dedicated **Foundry user with the Gamemaster role** — e.g. named `Claude`,
-   with a password. Create it in Foundry: **Game Settings → Manage Users → Create
-   User → role Gamemaster → set a password**. (Easy to revoke later.)
+2. A dedicated **Foundry Gamemaster user named exactly `Claude`** (the name must
+   match `FOUNDRY_USER` — the bridge selects the join-screen user by exact,
+   case-sensitive name). Create it in Foundry: **Game Settings → Manage Users →
+   Create User → role Gamemaster → set a password**. (Easy to revoke later.)
+
+   **Multi-campaign requirement — read this if you host more than one world.**
+   Foundry users live *inside each world*, but the bridge has only one set of
+   credentials. So you must create this **same `Claude` Gamemaster user, with the
+   identical password, in every world** on the server you want the bridge to reach.
+   If a world has no `Claude` user — or its `Claude` user's password differs — the
+   bridge cannot join that world. (Same name, same password, every world.)
 3. **Foundry must be running AND a world loaded** before the bridge can connect.
    The bridge logs in and joins the *currently active world*; if Foundry is on the
    setup screen with no world launched, there's nothing to join.
@@ -47,7 +55,7 @@ Fill in `.env` (see the file's comments for the full list):
 | Var | What |
 |---|---|
 | `FOUNDRY_URL` | Your Foundry server URL (e.g. `http://localhost:30000`). |
-| `FOUNDRY_USER` / `FOUNDRY_PASSWORD` | The GM bot user from step 2. |
+| `FOUNDRY_USER` / `FOUNDRY_PASSWORD` | The GM bot user from step 2 — set `FOUNDRY_USER=Claude`. This exact name **and** password must exist as a Gamemaster user in **every world** on the server (see Prerequisites). |
 | `FOUNDRY_WORLD_TITLE` | Optional sanity check; blank = accept whatever world is loaded. |
 | `FOUNDRY_DATA_PATH` | Path to Foundry's user **Data** dir (for asset/file tools). |
 | `BRIDGE_API_KEY` | The **GM key** — long random secret, full access. |
@@ -109,6 +117,9 @@ access needs the port forwarded or a tunnel.
 - Co-GM data is per world: `get_worldstate`, transcripts, and the audit log all
   scope to whatever world is loaded. Switch worlds and the bridge tracks the new
   one automatically. (A legacy single-file/flat layout is read as a fallback.)
+- Because the bridge logs in with a single credential set, **every world you switch
+  to must contain the `Claude` Gamemaster user with the same password** (see
+  Prerequisites, step 2) — otherwise the bridge can't join it.
 
 ## Keyterms for the recorder
 
