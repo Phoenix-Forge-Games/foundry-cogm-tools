@@ -67,7 +67,7 @@ function sysActorFull(a, hideSecrets){
     traits = (s.traits&&s.traits.value)?s.traits.value:[];
     notes = (s.details&&s.details.biography&&s.details.biography.value) || null;
   }
-  return { level, hp: __hp(a), ac: (s.attributes&&s.attributes.ac)?s.attributes.ac.value:null, speed, abilities, saves, skills, traits, notes };
+  return { level, hp: __hp(a), ac: (s.attributes&&s.attributes.ac)?s.attributes.ac.value:null, speed, abilities, saves, skills, traits, notes, biography: bio };
 }
 function sysItem(i){
   const s=i.system||{}, id=__sid();
