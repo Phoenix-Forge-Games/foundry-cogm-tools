@@ -59,12 +59,12 @@ export const actorTools = [
   {
     name: "get_actor",
     description:
-      "Get detailed data for one actor by id or exact/substring name. Includes abilities, saves, skills, key defenses, and an item list — read in the shape of the world's game system (pf2e/dnd5e). Use list_actors first if unsure of the id.",
+      "Get detailed data for one actor by id or exact/substring name. Includes abilities, saves, skills, key defenses, an item list, AND the character's biography/background tab — read in the shape of the world's game system. Biography (pf2e: appearance, backstory, birthplace, attitude, edicts/anathema, likes/dislikes, allies/enemies, campaign notes; dnd5e: biography, appearance, personality traits, ideals, bonds, flaws) is returned in full for the GM; for a player key it's returned for player-characters but withheld for NPCs (whose bio tab may hold GM-hidden notes). Use list_actors first if unsure of the id.",
     schema: {
       id: z.string().optional().describe("Actor id (preferred, unambiguous)."),
       name: z.string().optional().describe("Name if id unknown; substring match, first hit wins."),
     },
-    handler: (args) =>
+    handler: (args, principal) =>
       foundry.run(
         SYS_HELPERS + `
         const { id, name } = args;
@@ -76,7 +76,12 @@ export const actorTools = [
             || game.actors.find(x => x.name.toLowerCase().includes(n));
         }
         if (!a) return { error: "Actor not found." };
-        const f = sysActorFull(a);
+        // For a player, GM-tagged .secret sections in the bio are stripped (hideSecrets).
+        const f = sysActorFull(a, args.viewerIsPlayer);
+        // GM gets every biography; a player key gets PC biographies (secrets already
+        // stripped) but not NPC bio tabs, which can hold GM-hidden notes.
+        let biography = f.biography;
+        if (args.viewerIsPlayer && a.type !== "character") biography = null;
         return {
           id: a.id,
           name: a.name,
@@ -91,9 +96,10 @@ export const actorTools = [
           traits: f.traits,
           items: a.items.map(i => ({ id: i.id, name: i.name, type: i.type, img: i.img, hasImg: !!i.img && !i.img.includes("mystery-man") && !i.img.includes("icons/svg") })),
           notes: f.notes,
+          biography,
         };
         `,
-        args
+        { ...args, viewerIsPlayer: principal?.role === "player" }
       ),
   },
 
