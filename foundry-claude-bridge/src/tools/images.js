@@ -4,14 +4,14 @@ import path from "node:path";
 import { config } from "../config.js";
 
 /**
- * Image generation via OpenAI gpt-image-1, saved directly into Foundry's
+ * Image generation via OpenAI (model from OPENAI_IMAGE_MODEL), saved directly into Foundry's
  * Data/Assets so the result is immediately usable as a portrait/token/scene/etc.
  */
 export const imageTools = [
   {
     name: "generate_image",
     description:
-      "Generate an image with OpenAI gpt-image-1 and save it into Foundry's Data/Assets/<folder>/. Returns the Foundry-relative path (assets/...) ready to attach to actors, tokens, journals, or scenes. Use background:'transparent' for tokens/item icons; portrait size 1024x1024, map/scene 1536x1024.",
+      "Generate an image with OpenAI's image model and save it into Foundry's Data/Assets/<folder>/. Returns the Foundry-relative path (assets/...) ready to attach to actors, tokens, journals, or scenes. Use background:'transparent' for tokens/item icons; portrait size 1024x1024, map/scene 1536x1024.",
     schema: {
       prompt: z.string().describe("Full image description."),
       filename: z.string().describe("Basename including extension, e.g. 'zoz-rival.png'. Use .png for transparency."),
@@ -28,7 +28,7 @@ export const imageTools = [
         size = "1024x1024", quality = "medium", background = "opaque",
       } = args;
 
-      const body = { model: "gpt-image-1", prompt, n: 1, size, quality, background };
+      const body = { model: config.openaiImageModel, prompt, n: 1, size, quality, background };
       if (background === "transparent") body.output_format = "png";
 
       const res = await fetch("https://api.openai.com/v1/images/generations", {
@@ -38,7 +38,7 @@ export const imageTools = [
       });
       if (!res.ok) {
         const t = await res.text();
-        throw new Error(`OpenAI image API ${res.status}: ${t.slice(0, 400)}`);
+        throw new Error(`OpenAI image API ${res.status} (model ${config.openaiImageModel}): ${t.slice(0, 400)}`);
       }
       const json = await res.json();
       const b64 = json.data?.[0]?.b64_json;
