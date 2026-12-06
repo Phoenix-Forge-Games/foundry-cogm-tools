@@ -37,8 +37,11 @@ export const config = {
     headful: String(process.env.HEADFUL).toLowerCase() === "true",
     logLevel: process.env.LOG_LEVEL || "info",
   },
-  // OpenAI key for gpt-image-1 image generation (optional feature).
+  // OpenAI key for image generation (optional feature).
   openaiKey: process.env.OPENAI_API_KEY || "",
+  // OpenAI retires image models (gpt-image-1 shut down 2026-10-23), so the
+  // model is configurable. The default must support transparent backgrounds.
+  openaiImageModel: process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.5-sunburst",
   // Co-GM: living worldstate + session transcripts, namespaced PER CAMPAIGN by
   // the connected world's id under these roots (see src/campaign.js).
   cogm: {
